@@ -543,9 +543,23 @@
 			clock-names = "m-ahb", "s-ahb";
 			clocks = <&gcc GCC_QUPV3_WRAP_1_M_AHB_CLK>,
 				 <&gcc GCC_QUPV3_WRAP_1_S_AHB_CLK>;
+			iommus = <&apps_smmu 0x23 0x0>;
 			#address-cells = <2>;
 			#size-cells = <2>;
 			ranges;
+
+			spi7: spi@984000 {
+				compatible = "qcom,geni-spi";
+				reg = <0x0 0x00984000 0x0 0x4000>;
+				clock-names = "se";
+				clocks = <&gcc GCC_QUPV3_WRAP1_S1_CLK>;
+				interrupts = <GIC_SPI 354 IRQ_TYPE_LEVEL_HIGH>;
+				pinctrl-0 = <&qup_spi7_default>;
+				pinctrl-names = "default";
+				#address-cells = <1>;
+				#size-cells = <0>;
+				status = "disabled";
+			};
 
 			uart2: serial@988000 {
 				compatible = "qcom,geni-debug-uart";
@@ -950,6 +964,13 @@
 					drive-strength = <2>;
 					bias-pull-up;
 				};
+			};
+
+			qup_spi7_default: qup-spi7-default-state {
+				pins = "gpio6", "gpio7", "gpio8", "gpio9";
+				function = "qup11";
+				drive-strength = <6>;
+				bias-disable;
 			};
 
 			qup_uart2_default: qup-uart2-default-state {
