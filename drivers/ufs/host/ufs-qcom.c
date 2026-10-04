@@ -8,6 +8,7 @@
 #include <linux/cleanup.h>
 #include <linux/delay.h>
 #include <linux/devfreq.h>
+#include <linux/dma-mapping.h>
 #include <linux/gpio/consumer.h>
 #include <linux/interconnect.h>
 #include <linux/interrupt.h>
@@ -2943,12 +2944,28 @@ static int ufs_qcom_tx_eqtr_notify(struct ufs_hba *hba,
 }
 
 /*
+ * On SM7250 the UFS host cannot DMA above 4 GiB without an SMMU translation
+ * (no stream ID is described yet): descriptors placed there are never
+ * processed, so restrict it to a 32-bit mask.
+ */
+static int ufs_qcom_set_dma_mask(struct ufs_hba *hba)
+{
+	if (!of_device_is_compatible(hba->dev->of_node, "qcom,sm7250-ufshc") &&
+	    (hba->capabilities & MASK_64_ADDRESSING_SUPPORT) &&
+	    !dma_set_mask_and_coherent(hba->dev, DMA_BIT_MASK(64)))
+		return 0;
+
+	return dma_set_mask_and_coherent(hba->dev, DMA_BIT_MASK(32));
+}
+
+/*
  * struct ufs_hba_qcom_vops - UFS QCOM specific variant operations
  *
  * The variant operations configure the necessary controller and PHY
  * handshake during initialization.
  */
 static const struct ufs_hba_variant_ops ufs_hba_qcom_vops = {
+	.set_dma_mask		= ufs_qcom_set_dma_mask,
 	.name                   = "qcom",
 	.init                   = ufs_qcom_init,
 	.exit                   = ufs_qcom_exit,
