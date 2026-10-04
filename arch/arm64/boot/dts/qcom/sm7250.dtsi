@@ -601,6 +601,28 @@
 			#interrupt-cells = <4>;
 		};
 
+		tlmm: pinctrl@f100000 {
+			compatible = "qcom,sm7250-tlmm";
+			reg = <0x0 0x0f100000 0x0 0x300000>,
+			      <0x0 0x0f500000 0x0 0x300000>,
+			      <0x0 0x0f900000 0x0 0x300000>;
+			reg-names = "south",
+				    "west",
+				    "east";
+			interrupts = <GIC_SPI 208 IRQ_TYPE_LEVEL_HIGH>;
+			gpio-controller;
+			#gpio-cells = <2>;
+			interrupt-controller;
+			#interrupt-cells = <2>;
+			gpio-ranges = <&tlmm 0 0 147>; /* GPIOs + ufs_reset */
+			wakeup-parent = <&pdc>;
+
+			qup_uart2_default: qup-uart2-default-state {
+				pins = "gpio36", "gpio37";
+				function = "qup02";
+			};
+		};
+
 		apps_rsc: rsc@18200000 {
 			compatible = "qcom,rpmh-rsc";
 			reg = <0x0 0x18200000 0x0 0x10000>,
