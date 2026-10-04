@@ -1122,6 +1122,11 @@ properties:
 
       - items:
           - enum:
+              - motorola,nairo
+          - const: qcom,sm7250
+
+      - items:
+          - enum:
               - motorola,dubai
               - nothing,spacewar
               - xiaomi,lisa
@@ -1413,6 +1418,7 @@ allOf:
               - qcom,sm6350
               - qcom,sm7125
               - qcom,sm7225
+              - qcom,sm7250
               - qcom,sm8150
               - qcom,sm8250
     then:
