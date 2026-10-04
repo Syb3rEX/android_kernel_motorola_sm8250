@@ -18,7 +18,6 @@
  */
 
 #include <linux/firmware.h>
-#include <linux/gpio.h>
 
 #include "nt36xxx.h"
 
@@ -34,6 +33,31 @@
 static ktime_t start, end;
 const struct firmware *fw_entry = NULL;
 static size_t fw_need_write_size = 0;
+
+/*
+ * The image ends at the 4 KiB sector carrying an "NVT" or "MOD" end flag; the
+ * file itself can be longer (e.g. the Motorola NT36672C image). From Motorola's
+ * nova_0flash_mmi driver.
+ */
+static int32_t nvt_get_fw_need_write_size(const struct firmware *fw_entry)
+{
+	int32_t i;
+
+	for (i = fw_entry->size / FLASH_SECTOR_SIZE; i > 0; i--) {
+		const u8 *flag = &fw_entry->data[i * FLASH_SECTOR_SIZE - NVT_FLASH_END_FLAG_LEN];
+
+		if (!memcmp(flag, "NVT", NVT_FLASH_END_FLAG_LEN) ||
+		    !memcmp(flag, "MOD", NVT_FLASH_END_FLAG_LEN)) {
+			fw_need_write_size = i * FLASH_SECTOR_SIZE;
+			NVT_LOG("fw_need_write_size = %zu(0x%zx)\n",
+				fw_need_write_size, fw_need_write_size);
+			return 0;
+		}
+	}
+
+	NVT_ERR("end flag \"NVT\" \"MOD\" not found!\n");
+	return -1;
+}
 static uint8_t *fwbuf = NULL;
 
 struct nvt_ts_bin_map {
@@ -106,7 +130,7 @@ return:
 *******************************************************/
 static uint32_t partition = 0;
 static uint8_t ilm_dlm_num = 2;
-static uint8_t cascade_2nd_header_info = 0;
+/* NT36672C sequence, from Motorola's nova_0flash_mmi driver */
 static int32_t nvt_bin_header_parser(const u8 *fwdata, size_t fwsize)
 {
 	uint32_t list = 0;
@@ -115,29 +139,13 @@ static int32_t nvt_bin_header_parser(const u8 *fwdata, size_t fwsize)
 	uint8_t info_sec_num = 0;
 	uint8_t ovly_sec_num = 0;
 	uint8_t ovly_info = 0;
-	uint8_t find_bin_header = 0;
 
 	/* Find the header size */
 	end = fwdata[0] + (fwdata[1] << 8) + (fwdata[2] << 16) + (fwdata[3] << 24);
-
-	/* check cascade next header */
-	cascade_2nd_header_info = (fwdata[0x20] & 0x02) >> 1;
-	NVT_LOG("cascade_2nd_header_info = %d\n", cascade_2nd_header_info);
-
-	if (cascade_2nd_header_info) {
-		pos = 0x30;	// info section start at 0x30 offset
-		while (pos < (end / 2)) {
-			info_sec_num ++;
-			pos += 0x10;	/* each header info is 16 bytes */
-		}
-
-		info_sec_num = info_sec_num + 1; //next header section
-	} else {
-		pos = 0x30;	// info section start at 0x30 offset
-		while (pos < end) {
-			info_sec_num ++;
-			pos += 0x10;	/* each header info is 16 bytes */
-		}
+	pos = 0x30;	// info section start at 0x30 offset
+	while (pos < end) {
+		info_sec_num ++;
+		pos += 0x10;	/* each header info is 16 bytes */
 	}
 
 	/*
@@ -195,13 +203,8 @@ static int32_t nvt_bin_header_parser(const u8 *fwdata, size_t fwsize)
 		 * SRAM_addr : size : BIN_addr : crc (16-bytes)
 		 */
 		if ((list >= ilm_dlm_num) && (list < (ilm_dlm_num + info_sec_num))) {
-			if (find_bin_header == 0) {
-				/* others partition located at 0x30 offset */
-				pos = 0x30 + (0x10 * (list - ilm_dlm_num));
-			} else if (find_bin_header && cascade_2nd_header_info) {
-				/* cascade 2nd header info */
-				pos = end - 0x10;
-			}
+			/* others partition located at 0x30 offset */
+			pos = 0x30 + (0x10 * (list - ilm_dlm_num));
 
 			bin_map[list].SRAM_addr = byte_to_word(&fwdata[pos]);
 			bin_map[list].size = byte_to_word(&fwdata[pos+4]);
@@ -218,9 +221,8 @@ static int32_t nvt_bin_header_parser(const u8 *fwdata, size_t fwsize)
 				}
 			} //ts->hw_crc
 			/* detect header end to protect parser function */
-			if ((bin_map[list].BIN_addr < end) && (bin_map[list].size != 0)) {
+			if ((bin_map[list].BIN_addr == 0) && (bin_map[list].size != 0)) {
 				sprintf(bin_map[list].name, "Header");
-				find_bin_header = 1;
 			} else {
 				sprintf(bin_map[list].name, "Info-%d", (list - ilm_dlm_num));
 			}
@@ -307,7 +309,11 @@ static int32_t update_firmware_request(const char *filename)
 			goto request_fail;
 		}
 
-		fw_need_write_size = fw_entry->size;
+		// check FW need to write size
+		if (nvt_get_fw_need_write_size(fw_entry)) {
+			ret = -EINVAL;
+			goto invalid;
+		}
 
 		// check if FW version add FW version bar equals 0xFF
 		if (*(fw_entry->data + FW_BIN_VER_OFFSET) + *(fw_entry->data + FW_BIN_VER_BAR_OFFSET) != 0xFF) {
@@ -642,6 +648,7 @@ function. It's complete download firmware flow.
 return:
 	Executive outcomes. 0---succeed. else---fail.
 *******************************************************/
+/* NT36672C sequence, from Motorola's nova_0flash_mmi driver */
 static int32_t nvt_download_firmware_hw_crc(void)
 {
 	uint8_t retry = 0;
@@ -653,32 +660,15 @@ static int32_t nvt_download_firmware_hw_crc(void)
 		/* bootloader reset to reset MCU */
 		nvt_bootloader_reset();
 
+		/* Start to write firmware process */
+		ret = nvt_write_firmware(fw_entry->data, fw_entry->size);
+		if (ret) {
+			NVT_ERR("Write_Firmware failed. (%d)\n", ret);
+			goto fail;
+		}
+
 		/* set ilm & dlm reg bank */
 		nvt_set_bld_hw_crc();
-
-		/* Start to write firmware process */
-		if (cascade_2nd_header_info) {
-			/* for cascade */
-			nvt_tx_auto_copy_mode();
-
-			ret = nvt_write_firmware(fw_entry->data, fw_entry->size);
-			if (ret) {
-				NVT_ERR("Write_Firmware failed. (%d)\n", ret);
-				goto fail;
-			}
-
-			ret = nvt_check_spi_dma_tx_info();
-			if (ret) {
-				NVT_ERR("spi dma tx info failed. (%d)\n", ret);
-				goto fail;
-			}
-		} else {
-			ret = nvt_write_firmware(fw_entry->data, fw_entry->size);
-			if (ret) {
-				NVT_ERR("Write_Firmware failed. (%d)\n", ret);
-				goto fail;
-			}
-		}
 
 		/* enable hw bld crc function */
 		nvt_bld_crc_enable();
@@ -732,12 +722,12 @@ static int32_t nvt_download_firmware(void)
 		 * Keep TP_RESX low when send eng reset cmd
 		 */
 #if NVT_TOUCH_SUPPORT_HW_RST
-		gpio_set_value(ts->reset_gpio, 0);
+		gpiod_set_value_cansleep(ts->reset_gpio, 0);
 		mdelay(1);	//wait 1ms
 #endif
 		nvt_eng_reset();
 #if NVT_TOUCH_SUPPORT_HW_RST
-		gpio_set_value(ts->reset_gpio, 1);
+		gpiod_set_value_cansleep(ts->reset_gpio, 1);
 		mdelay(10);	//wait tRT2BRST after TP_RST
 #endif
 		nvt_bootloader_reset();

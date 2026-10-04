@@ -20,14 +20,12 @@
 #include <linux/module.h>
 #include <linux/interrupt.h>
 #include <linux/irq.h>
-#include <linux/gpio.h>
 #include <linux/proc_fs.h>
 #include <linux/input/mt.h>
 #include <linux/debugfs.h>
-#include <linux/of_gpio.h>
 #include <linux/of_irq.h>
 
-#ifdef CONFIG_DRM
+#ifdef NVT_MI_DRM_NOTIFIER	/* Xiaomi display notifier, not in mainline */
 #include <drm/drm_notifier.h>
 #endif
 
@@ -47,7 +45,11 @@ uint8_t esd_retry = 0;
 
 struct nvt_ts_data *ts;
 
-#ifdef CONFIG_DRM
+/* touch area used until the firmware reports its own (DT: touchscreen-size-x/y) */
+static uint32_t nvt_default_width = TOUCH_DEFAULT_MAX_WIDTH;
+static uint32_t nvt_default_height = TOUCH_DEFAULT_MAX_HEIGHT;
+
+#ifdef NVT_MI_DRM_NOTIFIER	/* Xiaomi display notifier, not in mainline */
 static int nvt_drm_notifier_callback(struct notifier_block *self, unsigned long event, void *data);
 #endif
 
@@ -528,6 +530,7 @@ int32_t nvt_check_fw_reset_state(RST_COMPLETE_STATE check_reset_state)
 		CTP_SPI_READ(ts->client, buf, 6);
 
 		if ((buf[1] >= check_reset_state) && (buf[1] <= RESET_STATE_MAX)) {
+			NVT_LOG("reset state 0x%02X after %d ms\n", buf[1], retry * 10);
 			ret = 0;
 			break;
 		}
@@ -617,8 +620,8 @@ info_retry:
 		ts->fw_ver = 0;
 		ts->x_num = 18;
 		ts->y_num = 32;
-		ts->abs_x_max = TOUCH_DEFAULT_MAX_WIDTH;
-		ts->abs_y_max = TOUCH_DEFAULT_MAX_HEIGHT;
+		ts->abs_x_max = nvt_default_width;
+		ts->abs_y_max = nvt_default_height;
 		ts->max_button_num = TOUCH_KEY_NUM;
 
 		if(retry_count < 3) {
@@ -674,11 +677,14 @@ static int32_t nvt_parse_dt(struct device *dev)
 	int32_t ret = 0;
 
 #if NVT_TOUCH_SUPPORT_HW_RST
-	ts->reset_gpio = of_get_named_gpio_flags(np, "novatek,reset-gpio", 0, &ts->reset_flags);
-	NVT_LOG("novatek,reset-gpio=%d\n", ts->reset_gpio);
+	ts->reset_gpio = devm_gpiod_get_optional(dev, "reset", GPIOD_OUT_LOW);
+	if (IS_ERR(ts->reset_gpio))
+		return PTR_ERR(ts->reset_gpio);
 #endif
-	ts->irq_gpio = of_get_named_gpio(np, "novatek,irq-gpio", 0);
-	NVT_LOG("novatek,irq-gpio=%d\n", ts->irq_gpio);
+	/* the interrupt comes from the DT "interrupts" property (spi->irq) */
+
+	of_property_read_u32(np, "touchscreen-size-x", &nvt_default_width);
+	of_property_read_u32(np, "touchscreen-size-y", &nvt_default_height);
 
 	ts->pen_support = of_property_read_bool(np, "novatek,pen-support");
 	NVT_LOG("novatek,pen-support=%d\n", ts->pen_support);
@@ -722,10 +728,6 @@ static int32_t nvt_parse_dt(struct device *dev)
 #else
 static int32_t nvt_parse_dt(struct device *dev)
 {
-#if NVT_TOUCH_SUPPORT_HW_RST
-	ts->reset_gpio = NVTTOUCH_RST_PIN;
-#endif
-	ts->irq_gpio = NVTTOUCH_INT_PIN;
 	return 0;
 }
 #endif
@@ -739,53 +741,12 @@ return:
 *******************************************************/
 static int nvt_gpio_config(struct nvt_ts_data *ts)
 {
-	int32_t ret = 0;
-
-#if NVT_TOUCH_SUPPORT_HW_RST
-	/* request RST-pin (Output/High) */
-	if (gpio_is_valid(ts->reset_gpio)) {
-		ret = gpio_request_one(ts->reset_gpio, GPIOF_OUT_INIT_LOW, "NVT-tp-rst");
-		if (ret) {
-			NVT_ERR("Failed to request NVT-tp-rst GPIO\n");
-			goto err_request_reset_gpio;
-		}
-	}
-#endif
-
-	/* request INT-pin (Input) */
-	if (gpio_is_valid(ts->irq_gpio)) {
-		ret = gpio_request_one(ts->irq_gpio, GPIOF_IN, "NVT-int");
-		if (ret) {
-			NVT_ERR("Failed to request NVT-int GPIO\n");
-			goto err_request_irq_gpio;
-		}
-	}
-
-	return ret;
-
-err_request_irq_gpio:
-#if NVT_TOUCH_SUPPORT_HW_RST
-	gpio_free(ts->reset_gpio);
-err_request_reset_gpio:
-#endif
-	return ret;
+	/* reset (if used) is requested in nvt_parse_dt(); the IRQ is spi->irq */
+	return 0;
 }
 
-/*******************************************************
-Description:
-	Novatek touchscreen deconfig gpio
-
-return:
-	n.a.
-*******************************************************/
 static void nvt_gpio_deconfig(struct nvt_ts_data *ts)
 {
-	if (gpio_is_valid(ts->irq_gpio))
-		gpio_free(ts->irq_gpio);
-#if NVT_TOUCH_SUPPORT_HW_RST
-	if (gpio_is_valid(ts->reset_gpio))
-		gpio_free(ts->reset_gpio);
-#endif
 }
 
 static uint8_t nvt_fw_recovery(uint8_t *point_data)
@@ -1159,13 +1120,69 @@ Description:
 return:
 	Executive outcomes. 0---NVT IC. -1---not NVT IC.
 *******************************************************/
+/* real chip detection (the imported driver hardcoded NT36523); from Motorola's nova_0flash_mmi */
 static int8_t nvt_ts_check_chip_ver_trim(uint32_t chip_ver_trim_addr)
 {
+	uint8_t buf[8] = {0};
+	int32_t retry = 0;
+	int32_t list = 0;
+	int32_t i = 0;
+	int32_t found_nvt_chip = 0;
+	int32_t ret = -1;
 
-	ts->mmap = &NT36523_memory_map;
-	ts->carrier_system = NT36523_hw_info.carrier_system;
-	ts->hw_crc = NT36523_hw_info.hw_crc;
-	return 0;
+	//---Check for 5 times---
+	for (retry = 5; retry > 0; retry--) {
+
+		nvt_bootloader_reset();
+
+		nvt_set_page(chip_ver_trim_addr);
+
+		buf[0] = chip_ver_trim_addr & 0x7F;
+		buf[1] = 0x00;
+		buf[2] = 0x00;
+		buf[3] = 0x00;
+		buf[4] = 0x00;
+		buf[5] = 0x00;
+		buf[6] = 0x00;
+		CTP_SPI_READ(ts->client, buf, 7);
+		NVT_LOG("nvt_ts_check_chip_ver_trim: buf[0]=0x%02X\n", buf[0]);
+		NVT_LOG("buf[1]=0x%02X, buf[2]=0x%02X, buf[3]=0x%02X, buf[4]=0x%02X, buf[5]=0x%02X, buf[6]=0x%02X\n",
+			buf[1], buf[2], buf[3], buf[4], buf[5], buf[6]);
+
+		// compare read chip id on supported list
+		for (list = 0; list < (sizeof(trim_id_table) / sizeof(struct nvt_ts_trim_id_table)); list++) {
+			found_nvt_chip = 0;
+
+			// compare each byte
+			for (i = 0; i < NVT_ID_BYTE_MAX; i++) {
+				if (trim_id_table[list].mask[i]) {
+					if (buf[i + 1] != trim_id_table[list].id[i])
+						break;
+				}
+			}
+
+			if (i == NVT_ID_BYTE_MAX) {
+				found_nvt_chip = 1;
+			}
+
+			if (found_nvt_chip) {
+				NVT_LOG("This is NVT touch IC\n");
+				ts->mmap = trim_id_table[list].mmap;
+				ts->carrier_system = trim_id_table[list].hwinfo->carrier_system;
+				ts->hw_crc = trim_id_table[list].hwinfo->hw_crc;
+				ret = 0;
+				goto out;
+			} else {
+				ts->mmap = NULL;
+				ret = -1;
+			}
+		}
+
+		msleep(10);
+	}
+
+out:
+	return ret;
 }
 
 static int32_t disable_pen_input_device(bool disable) {
@@ -1173,7 +1190,9 @@ static int32_t disable_pen_input_device(bool disable) {
 	int32_t ret = 0;
 
 	NVT_LOG("++\n");
-	if (!bTouchIsAwake || !ts) {
+	if (!ts || !ts->pen_support || !ts->mmap)
+		return 0;
+	if (!bTouchIsAwake) {
 		NVT_LOG("touch suspend, stop set pen state %s", disable ? "DISABLE" : "ENABLE");
 		goto nvt_set_pen_enable_out;
 	}
@@ -1271,18 +1290,6 @@ static int32_t nvt_ts_probe(struct spi_device *client)
 		goto err_spi_setup;
 	}
 
-#ifdef CONFIG_MTK_SPI
-    /* old usage of MTK spi API */
-    memcpy(&ts->spi_ctrl, &spi_ctrdata, sizeof(struct mt_chip_conf));
-    ts->client->controller_data = (void *)&ts->spi_ctrl;
-#endif
-
-#ifdef CONFIG_SPI_MT65XX
-    /* new usage of MTK spi API */
-    memcpy(&ts->spi_ctrl, &spi_ctrdata, sizeof(struct mtk_chip_config));
-    ts->client->controller_data = (void *)&ts->spi_ctrl;
-#endif
-
 	NVT_LOG("mode=%d, max_speed_hz=%d\n", ts->client->mode, ts->client->max_speed_hz);
 
 	//---parse dts---
@@ -1306,7 +1313,7 @@ static int32_t nvt_ts_probe(struct spi_device *client)
 	nvt_eng_reset();
 
 #if NVT_TOUCH_SUPPORT_HW_RST
-	gpio_set_value(ts->reset_gpio, 1);
+	gpiod_set_value_cansleep(ts->reset_gpio, 1);
 #endif
 
 	// need 10ms delay after POR(power on reset)
@@ -1324,8 +1331,8 @@ static int32_t nvt_ts_probe(struct spi_device *client)
 		}
 	}
 
-	ts->abs_x_max = TOUCH_DEFAULT_MAX_WIDTH;
-	ts->abs_y_max = TOUCH_DEFAULT_MAX_HEIGHT;
+	ts->abs_x_max = nvt_default_width;
+	ts->abs_y_max = nvt_default_height;
 
 	//---allocate input device---
 	ts->input_dev = input_allocate_device();
@@ -1354,8 +1361,8 @@ static int32_t nvt_ts_probe(struct spi_device *client)
 	ts->y_num = 50;
 	ts->x_gang_num = 4;
 	ts->y_gang_num = 6;
-	ts->abs_x_max = TOUCH_DEFAULT_MAX_WIDTH;
-	ts->abs_y_max = TOUCH_DEFAULT_MAX_HEIGHT;
+	ts->abs_x_max = nvt_default_width;
+	ts->abs_y_max = nvt_default_height;
 	ts->max_button_num = TOUCH_KEY_NUM;
 	NVT_LOG("Set default fw_ver=%d, x_num=%d, y_num=%d, "
 					"abs_x_max=%d, abs_y_max=%d, max_button_num=%d!\n",
@@ -1450,8 +1457,7 @@ static int32_t nvt_ts_probe(struct spi_device *client)
 	} /* if (ts->pen_support) */
 
 	//---set int-pin & request irq---
-	client->irq = gpio_to_irq(ts->irq_gpio);
-	if (client->irq) {
+	if (client->irq > 0) {
 		NVT_LOG("int_trigger_type=%d\n", ts->int_trigger_type);
 		ts->irq_enabled = true;
 		ret = request_threaded_irq(client->irq, NULL, nvt_ts_work_func,
@@ -1484,14 +1490,17 @@ static int32_t nvt_ts_probe(struct spi_device *client)
 
 #if BOOT_UPDATE_FIRMWARE
 	ret = nvt_update_firmware(ts->fw_name);
-	if (ret)
+	if (ret) {
+		/* no firmware means no chip memory map (ts->mmap): give up */
 		NVT_ERR("download firmware failed\n");
+		goto err_fw_download_failed;
+	}
 #endif
 
 	NVT_LOG("NVT_TOUCH_ESD_PROTECT is %d\n", NVT_TOUCH_ESD_PROTECT);
 #if NVT_TOUCH_ESD_PROTECT
 	INIT_DELAYED_WORK(&nvt_esd_check_work, nvt_esd_check_func);
-	nvt_esd_check_wq = alloc_workqueue("nvt_esd_check_wq", WQ_MEM_RECLAIM, 1);
+	nvt_esd_check_wq = alloc_workqueue("nvt_esd_check_wq", WQ_MEM_RECLAIM | WQ_UNBOUND, 1);
 	if (!nvt_esd_check_wq) {
 		NVT_ERR("nvt_esd_check_wq create workqueue failed\n");
 		ret = -ENOMEM;
@@ -1511,7 +1520,7 @@ static int32_t nvt_ts_probe(struct spi_device *client)
 	INIT_WORK(&ts->resume_work, nvt_resume_work);
 	INIT_WORK(&ts->suspend_work, nvt_suspend_work);
 
-#ifdef CONFIG_DRM
+#ifdef NVT_MI_DRM_NOTIFIER	/* Xiaomi display notifier, not in mainline */
 	ts->drm_notif.notifier_call = nvt_drm_notifier_callback;
 	ret = mi_drm_register_client(&ts->drm_notif);
 	if(ret) {
@@ -1528,7 +1537,7 @@ static int32_t nvt_ts_probe(struct spi_device *client)
 
 	return 0;
 
-#ifdef CONFIG_DRM
+#ifdef NVT_MI_DRM_NOTIFIER	/* Xiaomi display notifier, not in mainline */
 	if (mi_drm_unregister_client(&ts->drm_notif))
 		NVT_ERR("Error occurred while unregistering drm_notifier.\n");
 err_register_drm_notif_failed:
@@ -1544,6 +1553,7 @@ err_alloc_work_thread_failed:
 	}
 err_create_nvt_esd_check_wq_failed:
 #endif
+err_fw_download_failed:
 	free_irq(client->irq, ts);
 err_int_request_failed:
 	if (ts->pen_support) {
@@ -1602,7 +1612,7 @@ static void nvt_ts_remove(struct spi_device *client)
 {
 	NVT_LOG("Removing driver...\n");
 
-#ifdef CONFIG_DRM
+#ifdef NVT_MI_DRM_NOTIFIER	/* Xiaomi display notifier, not in mainline */
 	if (mi_drm_unregister_client(&ts->drm_notif))
 		NVT_ERR("Error occurred while unregistering drm_notifier.\n");
 #endif
@@ -1650,7 +1660,7 @@ static void nvt_ts_shutdown(struct spi_device *client)
 
 	nvt_irq_enable(false);
 
-#ifdef CONFIG_DRM
+#ifdef NVT_MI_DRM_NOTIFIER	/* Xiaomi display notifier, not in mainline */
 	if (mi_drm_unregister_client(&ts->drm_notif))
 		NVT_ERR("Error occurred while unregistering drm_notifier.\n");
 #endif
@@ -1786,7 +1796,7 @@ static int32_t nvt_ts_resume(struct device *dev)
 
 	// please make sure display reset(RESX) sequence and mipi dsi cmds sent before this
 #if NVT_TOUCH_SUPPORT_HW_RST
-	gpio_set_value(ts->reset_gpio, 1);
+	gpiod_set_value_cansleep(ts->reset_gpio, 1);
 #endif
 	ret = nvt_update_firmware(ts->fw_name);
 	if (ret)
@@ -1828,7 +1838,7 @@ static int32_t nvt_ts_resume(struct device *dev)
 }
 
 
-#ifdef CONFIG_DRM
+#ifdef NVT_MI_DRM_NOTIFIER	/* Xiaomi display notifier, not in mainline */
 static int nvt_drm_notifier_callback(struct notifier_block *self, unsigned long event, void *data)
 {
 	int blank = *(enum drm_notifier_data *)data;

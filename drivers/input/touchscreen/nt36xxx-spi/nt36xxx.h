@@ -22,6 +22,7 @@
 #include <linux/delay.h>
 #include <linux/input.h>
 #include <linux/of.h>
+#include <linux/gpio/consumer.h>
 #include <linux/spi/spi.h>
 #include <linux/uaccess.h>
 
@@ -121,8 +122,8 @@ struct nvt_ts_data {
 	struct notifier_block pen_charge_state_notifier;
 	uint16_t addr;
 	int8_t phys[32];
-#if defined(CONFIG_FB)
-#ifdef CONFIG_DRM
+#if defined(NVT_MI_DRM_NOTIFIER)
+#ifdef NVT_MI_DRM_NOTIFIER	/* Xiaomi display notifier, not in mainline */
 	struct notifier_block drm_notif;
 #else
 	struct notifier_block fb_notif;
@@ -141,10 +142,8 @@ struct nvt_ts_data {
 	uint8_t max_touch_num;
 	uint8_t max_button_num;
 	uint32_t int_trigger_type;
-	int32_t irq_gpio;
 	uint32_t irq_flags;
-	int32_t reset_gpio;
-	uint32_t reset_flags;
+	struct gpio_desc *reset_gpio;	/* only with NVT_TOUCH_SUPPORT_HW_RST */
 	struct mutex lock;
 	const struct nvt_ts_mem_map *mmap;
 	uint8_t carrier_system;
