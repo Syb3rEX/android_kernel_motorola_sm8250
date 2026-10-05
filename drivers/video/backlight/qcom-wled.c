@@ -1740,6 +1740,7 @@ static int wled_probe(struct platform_device *pdev)
 	}
 
 	mutex_init(&wled->lock);
+	platform_set_drvdata(pdev, wled);
 	rc = wled_configure(wled);
 	if (rc)
 		return rc;
