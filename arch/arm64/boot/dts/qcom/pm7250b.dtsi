@@ -65,6 +65,12 @@
 			status = "disabled";
 		};
 
+		pm7250b_qg: fuel-gauge@4800 {
+			compatible = "qcom,pm7250b-qg";
+			reg = <0x4800>, <0xb100>;
+			status = "disabled";
+		};
+
 		pm7250b_vbus: usb-vbus-regulator@1100 {
 			compatible = "qcom,pm7250b-vbus-reg", "qcom,pm8150b-vbus-reg";
 			reg = <0x1100>;
