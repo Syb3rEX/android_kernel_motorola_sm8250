@@ -6,6 +6,7 @@
 #include <linux/clk-provider.h>
 #include <linux/module.h>
 #include <linux/platform_device.h>
+#include <linux/property.h>
 #include <linux/regmap.h>
 
 #include <dt-bindings/clock/qcom,gpucc-sm8250.h>
@@ -45,6 +46,19 @@ static const struct alpha_pll_config gpu_cc_pll1_config = {
 	.user_ctl_val = 0x00000000,
 	.user_ctl_hi_val = 0x00000805,
 	.user_ctl_hi1_val = 0x00000000,
+};
+
+/* SM7250 (lito) uses the same block with a different PLL1 setup */
+static const struct alpha_pll_config sm7250_gpu_cc_pll1_config = {
+	.l = 0x1a,
+	.alpha = 0xaaa,
+	.config_ctl_val = 0x20485699,
+	.config_ctl_hi_val = 0x00002261,
+	.config_ctl_hi1_val = 0x329a699c,
+	.user_ctl_val = 0x00000001,
+	.user_ctl_hi_val = 0x00000805,
+	.user_ctl_hi1_val = 0x00000000,
+	.test_ctl_hi1_val = 0x01800000,
 };
 
 static struct clk_alpha_pll gpu_cc_pll1 = {
@@ -295,7 +309,8 @@ static const struct qcom_cc_desc gpu_cc_sm8250_desc = {
 };
 
 static const struct of_device_id gpu_cc_sm8250_match_table[] = {
-	{ .compatible = "qcom,sm8250-gpucc" },
+	{ .compatible = "qcom,sm7250-gpucc", .data = &sm7250_gpu_cc_pll1_config },
+	{ .compatible = "qcom,sm8250-gpucc", .data = &gpu_cc_pll1_config },
 	{ }
 };
 MODULE_DEVICE_TABLE(of, gpu_cc_sm8250_match_table);
@@ -309,7 +324,7 @@ static int gpu_cc_sm8250_probe(struct platform_device *pdev)
 	if (IS_ERR(regmap))
 		return PTR_ERR(regmap);
 
-	clk_lucid_pll_configure(&gpu_cc_pll1, regmap, &gpu_cc_pll1_config);
+	clk_lucid_pll_configure(&gpu_cc_pll1, regmap, device_get_match_data(&pdev->dev));
 
 	/*
 	 * Configure gpu_cc_cx_gmu_clk with recommended
