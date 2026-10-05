@@ -230,6 +230,18 @@
 	};
 };
 
+&gmu {
+	status = "okay";
+};
+
+&gpu {
+	status = "okay";
+};
+
+&gpu_zap_shader {
+	firmware-name = "qcom/sm7250/motorola/nairo/a620_zap.mdt";
+};
+
 &pm7250b_charger {
 	monitored-battery = <&battery>;
 
