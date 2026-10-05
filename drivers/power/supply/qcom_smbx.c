@@ -161,6 +161,13 @@ enum smb_generation {
 #define UFP_TYPEC_FMB_619K_BIT				BIT(1)
 #define UFP_TYPEC_OPEN_OPEN_BIT				BIT(0)
 
+/* SMB5: the Type-C block follows the charger, at base + 0x500 */
+#define SMB5_TYPE_C_SNK_STATUS				0x506
+#define SMB5_SNK_DAM_1500MA_BIT				BIT(5)
+#define SMB5_SNK_DAM_3000MA_BIT				BIT(4)
+#define SMB5_SNK_RP_1P5_BIT				BIT(2)
+#define SMB5_SNK_RP_3P0_BIT				BIT(1)
+
 #define TYPE_C_STATUS_2					0x30C
 #define DFP_RA_OPEN_BIT					BIT(7)
 #define TIMER_STAGE_BIT					BIT(6)
@@ -367,6 +374,8 @@ enum smb_generation {
 #define SDP_CURRENT_UA					500000
 #define CDP_CURRENT_UA					1500000
 #define DCP_CURRENT_UA					1500000
+#define TYPEC_1P5_CURRENT_UA				1500000
+#define TYPEC_3P0_CURRENT_UA				3000000
 #define CURRENT_MAX_UA					DCP_CURRENT_UA
 
 /* PMI8998 registers represent current in increments of 1/40th of an amp. */
@@ -716,6 +725,23 @@ static void smb_status_change_work(struct work_struct *work)
 		break;
 	}
 
+	/*
+	 * A Type-C source can advertise 1.5 A or 3 A on CC without any BC1.2
+	 * signalling, which APSD then reports as SDP: honour the advertisement.
+	 */
+	if (chip->gen == SMB5) {
+		unsigned int snk;
+
+		if (!regmap_read(chip->regmap, chip->base + SMB5_TYPE_C_SNK_STATUS, &snk)) {
+			if (snk & (SMB5_SNK_RP_3P0_BIT | SMB5_SNK_DAM_3000MA_BIT))
+				current_ua = max(current_ua, TYPEC_3P0_CURRENT_UA);
+			else if (snk & (SMB5_SNK_RP_1P5_BIT | SMB5_SNK_DAM_1500MA_BIT))
+				current_ua = max(current_ua, TYPEC_1P5_CURRENT_UA);
+			dev_dbg(chip->dev, "Type-C sink status %#x\n", snk);
+		}
+	}
+
+	dev_info(chip->dev, "input current limit %u uA\n", current_ua);
 	smb_set_current_limit(chip, current_ua);
 	power_supply_changed(chip->chg_psy);
 }
