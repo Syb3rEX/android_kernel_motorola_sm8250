@@ -19,6 +19,7 @@ properties:
       - qcom,sm6350-adsp-pas
       - qcom,sm6350-cdsp-pas
       - qcom,sm6350-mpss-pas
+      - qcom,sm7250-mpss-pas
 
   reg:
     maxItems: 1
@@ -136,6 +137,7 @@ allOf:
         compatible:
           enum:
             - qcom,sm6350-mpss-pas
+            - qcom,sm7250-mpss-pas
     then:
       properties:
         power-domains:
