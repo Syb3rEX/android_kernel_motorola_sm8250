@@ -5,6 +5,7 @@
  * Copyright (c) 2020, Linaro Ltd.
  */
 
+#include <linux/delay.h>
 #include <linux/module.h>
 #include <linux/qrtr.h>
 #include <linux/workqueue.h>
@@ -218,24 +219,35 @@ static int announce_servers(struct sockaddr_qrtr *sq)
 	struct qrtr_server *srv;
 	struct qrtr_node *node;
 	unsigned long index;
-	int ret;
+	int ret, err = 0;
 
 	node = node_get(qrtr_ns.local_node);
 	if (!node)
 		return 0;
 
-	/* Announce the list of servers registered in this node */
+	/*
+	 * Announce the list of servers registered in this node. A remote that
+	 * has just said hello may not take the whole burst yet, so retry a
+	 * failed announcement, and never let one failure hide the servers
+	 * after it: a remote that misses a service it waits for can stall.
+	 */
 	xa_for_each(&node->servers, index, srv) {
-		ret = service_announce_new(sq, srv);
-		if (ret < 0) {
-			if (ret == -ENODEV)
-				continue;
+		int tries = 0;
 
-			pr_err("failed to announce new service\n");
-			return ret;
+		while ((ret = service_announce_new(sq, srv)) < 0 &&
+		       ret != -ENODEV && ++tries < 5)
+			msleep(20 * tries);
+
+		if (ret < 0 && ret != -ENODEV) {
+			pr_err("failed to announce service %u:%u to node %u: %d\n",
+			       srv->service, srv->instance, sq->sq_node, ret);
+			err = ret;
+		} else if (tries) {
+			pr_info("announced service %u:%u to node %u after %d retries\n",
+				srv->service, srv->instance, sq->sq_node, tries);
 		}
 	}
-	return 0;
+	return err;
 }
 
 static struct qrtr_server *server_add(unsigned int service,
@@ -487,11 +499,18 @@ static int ctrl_cmd_new_server(struct sockaddr_qrtr *from,
 		return -EINVAL;
 
 	if (srv->node == qrtr_ns.local_node) {
-		ret = service_announce_new(&qrtr_ns.bcast_sq, srv);
-		if (ret < 0) {
-			pr_err("failed to announce new service\n");
-			return ret;
-		}
+		int tries = 0;
+
+		/* Retry, and still tell the local lookups below if it fails */
+		while ((ret = service_announce_new(&qrtr_ns.bcast_sq, srv)) < 0 &&
+		       ++tries < 5)
+			msleep(20 * tries);
+		if (ret < 0)
+			pr_err("failed to broadcast new service %u:%u: %d\n",
+			       service, instance, ret);
+		else if (tries)
+			pr_info("broadcast new service %u:%u after %d retries\n",
+				service, instance, tries);
 	}
 
 	/* Notify any potential lookups about the new server */
