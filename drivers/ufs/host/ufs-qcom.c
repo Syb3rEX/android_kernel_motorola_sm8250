@@ -2548,6 +2548,12 @@ static u32 ufs_qcom_freq_to_gear_speed(struct ufs_hba *hba, unsigned long freq)
 		gear = UFS_HS_G3;
 		break;
 	case 150000000:
+		/* SM7250 runs HS-G3 from a 150 MHz UniPro clock */
+		if (of_device_is_compatible(hba->dev->of_node, "qcom,sm7250-ufshc")) {
+			gear = UFS_HS_G3;
+			break;
+		}
+		fallthrough;
 	case 100000000:
 		gear = UFS_HS_G2;
 		break;
