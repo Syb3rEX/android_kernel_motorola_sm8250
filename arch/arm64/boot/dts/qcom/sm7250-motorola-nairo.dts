@@ -397,6 +397,13 @@
 	firmware-name = "qcom/sm7250/motorola/nairo/a620_zap.mdt";
 };
 
+&ipa {
+	qcom,gsi-loader = "self";
+	memory-region = <&ipa_fw_mem>;
+	firmware-name = "qcom/sm7250/motorola/nairo/ipa_fws.mdt";
+	status = "okay";
+};
+
 &pm7250b_charger {
 	monitored-battery = <&battery>;
 
