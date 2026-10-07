@@ -16,6 +16,7 @@
 #include <linux/of.h>
 #include <linux/phy/phy.h>
 #include <linux/platform_device.h>
+#include <linux/pm_runtime.h>
 #include <linux/pm_domain.h>
 #include <linux/reset-controller.h>
 #include <linux/time.h>
@@ -1450,6 +1451,20 @@ static void ufs_qcom_set_caps(struct ufs_hba *hba)
 
 	if (host->hw_ver.major >= 0x7)
 		hba->caps |= UFSHCD_CAP_TX_EQUALIZATION;
+
+	/*
+	 * On SM7250 the link sometimes fails to leave Hibern8 (PWR_FATAL)
+	 * and the PHY then never completes initialisation again, losing the
+	 * storage until reboot. Keep the link active: no clock gating, no
+	 * auto-Hibern8, and runtime PM level 0 (device and link active).
+	 */
+	if (of_device_is_compatible(hba->dev->of_node, "qcom,sm7250-ufshc")) {
+		hba->caps &= ~(UFSHCD_CAP_CLK_GATING |
+			       UFSHCD_CAP_HIBERN8_WITH_CLK_GATING |
+			       UFSHCD_CAP_RPM_AUTOSUSPEND);
+		hba->quirks |= UFSHCD_QUIRK_BROKEN_AUTO_HIBERN8;
+		hba->rpm_lvl = UFS_PM_LVL_0;
+	}
 
 	ufs_qcom_set_host_caps(hba);
 }
@@ -3035,6 +3050,10 @@ static int ufs_qcom_probe(struct platform_device *pdev)
 	err = ufshcd_pltfrm_init(pdev, vops);
 	if (err)
 		return dev_err_probe(dev, err, "ufshcd_pltfrm_init() failed\n");
+
+	/* SM7250: a runtime-suspended host gates the clocks under an active link */
+	if (of_device_is_compatible(dev->of_node, "qcom,sm7250-ufshc"))
+		pm_runtime_forbid(dev);
 
 	return 0;
 }
