@@ -441,6 +441,13 @@
 	status = "okay";
 };
 
+&pon {
+	mode-bootloader = <0x2>;
+	mode-recovery = <0x1>;
+	/* Motorola's bootloader also wants its "reboot_bl" flag in DVDD_RB_SPARE */
+	motorola,bootloader-spare-flag = <0x4>;
+};
+
 &pon_pwrkey {
 	status = "okay";
 };
