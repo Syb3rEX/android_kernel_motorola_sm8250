@@ -41,6 +41,7 @@
  * @addr:		Resource address as looped up using resource name from
  *			cmd-db
  * @state_synced:	Indicator that sync_state has been invoked for the rpmhpd resource
+ * @always_on:		Vote the lowest enabled corner from probe and never drop it
  */
 struct rpmhpd {
 	struct device	*dev;
@@ -57,6 +58,7 @@ struct rpmhpd {
 	const char	*res_name;
 	u32		addr;
 	bool		state_synced;
+	bool		always_on;
 };
 
 struct rpmhpd_desc {
@@ -231,6 +233,17 @@ static struct rpmhpd nsp3 = {
 static struct rpmhpd qphy = {
 	.pd = { .name = "qphy", },
 	.res_name = "qphy.lvl",
+};
+
+/*
+ * SM7250: the UFS PHY PLL needs qphy.lvl (downstream votes it whenever the
+ * PHY is powered); without an HLOS vote it depends on other subsystems' votes
+ * and fails to lock after a modem restart.
+ */
+static struct rpmhpd qphy_always_on = {
+	.pd = { .name = "qphy", },
+	.res_name = "qphy.lvl",
+	.always_on = true,
 };
 
 static struct rpmhpd gmxc = {
@@ -503,6 +516,7 @@ static struct rpmhpd *sm7250_rpmhpds[] = {
 	[RPMHPD_MSS] = &mss,
 	[RPMHPD_MX] = &mx,
 	[RPMHPD_MX_AO] = &mx_ao,
+	[RPMHPD_QPHY] = &qphy_always_on,
 };
 
 static const struct rpmhpd_desc sm7250_desc = {
@@ -1214,7 +1228,19 @@ static int rpmhpd_probe(struct platform_device *pdev)
 		rpmhpds[i]->pd.power_off = rpmhpd_power_off;
 		rpmhpds[i]->pd.power_on = rpmhpd_power_on;
 		rpmhpds[i]->pd.set_performance_state = rpmhpd_set_performance_state;
-		pm_genpd_init(&rpmhpds[i]->pd, NULL, true);
+
+		if (rpmhpds[i]->always_on) {
+			ret = rpmhpd_power_on(&rpmhpds[i]->pd);
+			if (ret)
+				return ret;
+			rpmhpds[i]->pd.flags |= GENPD_FLAG_ALWAYS_ON;
+			pm_genpd_init(&rpmhpds[i]->pd, NULL, false);
+			dev_info(dev, "%s: always on, corner %u (vlvl %u)\n",
+				 rpmhpds[i]->res_name, rpmhpds[i]->enable_corner,
+				 rpmhpds[i]->level[rpmhpds[i]->enable_corner]);
+		} else {
+			pm_genpd_init(&rpmhpds[i]->pd, NULL, true);
+		}
 
 		data->domains[i] = &rpmhpds[i]->pd;
 	}
