@@ -27,6 +27,12 @@ properties:
   vddio-supply:
     description: 1.8 V I/O supply
 
+  vsp-supply:
+    description: Positive LCD bias supply (+5.5 V)
+
+  vsn-supply:
+    description: Negative LCD bias supply (-5.5 V)
+
   reset-gpios: true
   backlight: true
   port: true
@@ -35,6 +41,8 @@ required:
   - compatible
   - reg
   - vddio-supply
+  - vsp-supply
+  - vsn-supply
   - reset-gpios
   - port
 
@@ -55,6 +63,8 @@ examples:
             backlight = <&wled>;
             reset-gpios = <&pmic_gpios 3 GPIO_ACTIVE_LOW>;
             vddio-supply = <&vreg_l1c_1p8>;
+            vsp-supply = <&lcdb_ldo>;
+            vsn-supply = <&lcdb_ncp>;
 
             port {
                 panel_in: endpoint {
