@@ -523,11 +523,11 @@
 &pm8150l_wled {
 	/*
 	 * Values from the downstream DT: four strings (string-cfg 0xf), 20.5 V
-	 * OVP, 1050 mA boost limit. Downstream uses 25 mA per string, or 20 mA
-	 * on PM8150L v1.0; use the lower value until the revision is known.
+	 * OVP, 1050 mA boost limit. Downstream uses 25 mA per string on
+	 * PM8150L v2.0 and later (this one is v3.0), 20 mA on v1.0.
 	 */
 	qcom,current-boost-limit = <1050>;
-	qcom,current-limit-microamp = <20000>;
+	qcom,current-limit-microamp = <25000>;
 	qcom,ovp-millivolt = <20500>;
 	qcom,num-strings = <4>;
 
