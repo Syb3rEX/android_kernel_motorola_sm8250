@@ -1905,6 +1905,14 @@ config REGULATOR_WM8994
 	  This driver provides support for the voltage regulators on the
 	  WM8994 CODEC.
 
+config REGULATOR_QCOM_LCDB
+	tristate "Qualcomm LCD bias (LCDB) regulators"
+	depends on MFD_SPMI_PMIC || COMPILE_TEST
+	help
+	  This driver supports the LCDB block of Qualcomm PMICs such as
+	  PM8150L, which supplies the positive and negative bias voltages
+	  of LCD panels.
+
 config REGULATOR_QCOM_LABIBB
 	tristate "Qualcomm LAB/IBB regulator support"
 	depends on SPMI || COMPILE_TEST
