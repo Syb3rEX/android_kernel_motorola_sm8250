@@ -125,6 +125,10 @@ properties:
     type: object
     $ref: /schemas/regulator/qcom-labibb-regulator.yaml#
 
+  lcdb:
+    type: object
+    $ref: /schemas/regulator/qcom,pm8150l-lcdb.yaml#
+
   regulators:
     type: object
     $ref: /schemas/regulator/qcom,spmi-regulator.yaml#
