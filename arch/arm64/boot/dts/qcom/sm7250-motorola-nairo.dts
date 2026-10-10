@@ -66,6 +66,17 @@
 					<&mmss_noc MASTER_MDP_PORT1 QCOM_ICC_TAG_ALWAYS
 					 &mc_virt SLAVE_EBI_CH0 QCOM_ICC_TAG_ALWAYS>;
 			peak-kBps = <6400000>;
+			/*
+			 * Keep the display engine powered and clocked while the
+			 * firmware framebuffer is in use: without consumers, the
+			 * display clock controller powers the MDSS domain off.
+			 */
+			power-domains = <&dispcc MDSS_GDSC>;
+			clocks = <&gcc GCC_DISP_AHB_CLK>,
+				 <&gcc GCC_DISP_HF_AXI_CLK>,
+				 <&dispcc DISP_CC_MDSS_AHB_CLK>,
+				 <&dispcc DISP_CC_MDSS_MDP_CLK>,
+				 <&dispcc DISP_CC_MDSS_VSYNC_CLK>;
 		};
 	};
 
