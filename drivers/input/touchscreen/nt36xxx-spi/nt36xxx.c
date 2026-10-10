@@ -1243,6 +1243,31 @@ Description:
 return:
 	Executive outcomes. 0---succeed. negative---failed
 *******************************************************/
+/*
+ * The NT36672C is a touch and display chip: every panel power-up (reset
+ * line and init sequence) resets the touch MCU too, so its firmware has to
+ * be downloaded again after the panel is on, and the touch side put to
+ * sleep before the panel goes off.
+ */
+static int nvt_panel_prepared(struct drm_panel_follower *follower)
+{
+	if (ts && ts->follower_ready)
+		nvt_ts_resume(&ts->client->dev);
+	return 0;
+}
+
+static int nvt_panel_unpreparing(struct drm_panel_follower *follower)
+{
+	if (ts && ts->follower_ready)
+		nvt_ts_suspend(&ts->client->dev);
+	return 0;
+}
+
+static const struct drm_panel_follower_funcs nvt_panel_follower_funcs = {
+	.panel_prepared = nvt_panel_prepared,
+	.panel_unpreparing = nvt_panel_unpreparing,
+};
+
 static int32_t nvt_ts_probe(struct spi_device *client)
 {
 	int32_t ret = 0;
@@ -1256,6 +1281,17 @@ static int32_t nvt_ts_probe(struct spi_device *client)
 	if (ts == NULL) {
 		NVT_ERR("failed to allocated memory for nvt ts data\n");
 		return -ENOMEM;
+	}
+
+	/* Follow the panel this touch controller shares a chip with */
+	if (drm_is_panel_follower(&client->dev)) {
+		ts->panel_follower.funcs = &nvt_panel_follower_funcs;
+		ret = devm_drm_panel_add_follower(&client->dev, &ts->panel_follower);
+		if (ret) {
+			kfree(ts);
+			ts = NULL;
+			return dev_err_probe(&client->dev, ret, "failed to follow the panel\n");
+		}
 	}
 
 	ts->xbuf = (uint8_t *)kzalloc((NVT_TRANSFER_LEN+1+DUMMY_BYTES), GFP_KERNEL);
@@ -1534,6 +1570,7 @@ static int32_t nvt_ts_probe(struct spi_device *client)
 	NVT_LOG("end\n");
 
 	nvt_irq_enable(true);
+	ts->follower_ready = true;
 
 	return 0;
 

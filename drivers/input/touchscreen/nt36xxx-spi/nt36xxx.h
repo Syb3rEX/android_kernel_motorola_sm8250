@@ -24,6 +24,7 @@
 #include <linux/of.h>
 #include <linux/gpio/consumer.h>
 #include <linux/spi/spi.h>
+#include <drm/drm_panel.h>
 #include <linux/uaccess.h>
 
 #include "nt36xxx_mem_map.h"
@@ -164,6 +165,8 @@ struct nvt_ts_data {
 	struct workqueue_struct *event_wq;
 	struct work_struct suspend_work;
 	struct work_struct resume_work;
+	struct drm_panel_follower panel_follower;
+	bool follower_ready;
 	int result_type;
 	int panel_index;
 	uint32_t spi_max_freq;
