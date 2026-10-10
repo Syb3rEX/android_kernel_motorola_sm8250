@@ -131,6 +131,17 @@
 			status = "disabled";
 		};
 
+		pm8150l_lcdb: lcdb {
+			compatible = "qcom,pm8150l-lcdb";
+			status = "disabled";
+
+			pm8150l_lcdb_ldo: ldo {
+			};
+
+			pm8150l_lcdb_ncp: ncp {
+			};
+		};
+
 		pm8150l_wled: leds@d800 {
 			compatible = "qcom,pm8150l-wled";
 			reg = <0xd800>, <0xd900>;
