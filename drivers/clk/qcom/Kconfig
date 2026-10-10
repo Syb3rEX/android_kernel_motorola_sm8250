@@ -1610,13 +1610,13 @@ config SM_DISPCC_7150
 	  splash screen.
 
 config SM_DISPCC_8250
-	tristate "SM8150/SM8250/SM8350 Display Clock Controller"
+	tristate "SM7250/SM8150/SM8250/SM8350 Display Clock Controller"
 	depends on ARM64 || COMPILE_TEST
-	depends on SM_GCC_8150 || SM_GCC_8250 || SM_GCC_8350
+	depends on SM_GCC_7250 || SM_GCC_8150 || SM_GCC_8250 || SM_GCC_8350
 	default m if ARCH_QCOM
 	help
 	  Support for the display clock controller on Qualcomm Technologies, Inc
-	  SM8150/SM8250/SM8350 devices.
+	  SM7250/SM8150/SM8250/SM8350 devices.
 	  Say Y if you want to support display devices and functionality such as
 	  splash screen.
 

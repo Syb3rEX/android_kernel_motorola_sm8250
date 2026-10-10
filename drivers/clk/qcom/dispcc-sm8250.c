@@ -620,6 +620,45 @@ static struct clk_rcg2 disp_cc_mdss_rot_clk_src = {
 	},
 };
 
+/*
+ * SM7250 has no display PLL1: mux input 4 carries the GPLL0 display branch
+ * from GCC instead, also at 600 MHz, so the frequency tables still apply.
+ */
+static const struct clk_parent_data disp_cc_parent_data_3_sm7250[] = {
+	{ .fw_name = "bi_tcxo" },
+	{ .fw_name = "gcc_disp_gpll0_clk_src" },
+};
+
+static const struct clk_parent_data disp_cc_parent_data_5_sm7250[] = {
+	{ .fw_name = "bi_tcxo" },
+	{ .hw = &disp_cc_pll0.clkr.hw },
+	{ .fw_name = "gcc_disp_gpll0_clk_src" },
+};
+
+static const struct clk_init_data disp_cc_mdss_ahb_clk_src_init_sm7250 = {
+	.name = "disp_cc_mdss_ahb_clk_src",
+	.parent_data = disp_cc_parent_data_3_sm7250,
+	.num_parents = ARRAY_SIZE(disp_cc_parent_data_3_sm7250),
+	.flags = CLK_SET_RATE_PARENT,
+	.ops = &clk_rcg2_shared_ops,
+};
+
+static const struct clk_init_data disp_cc_mdss_mdp_clk_src_init_sm7250 = {
+	.name = "disp_cc_mdss_mdp_clk_src",
+	.parent_data = disp_cc_parent_data_5_sm7250,
+	.num_parents = ARRAY_SIZE(disp_cc_parent_data_5_sm7250),
+	.flags = CLK_SET_RATE_PARENT,
+	.ops = &clk_rcg2_shared_ops,
+};
+
+static const struct clk_init_data disp_cc_mdss_rot_clk_src_init_sm7250 = {
+	.name = "disp_cc_mdss_rot_clk_src",
+	.parent_data = disp_cc_parent_data_5_sm7250,
+	.num_parents = ARRAY_SIZE(disp_cc_parent_data_5_sm7250),
+	.flags = CLK_SET_RATE_PARENT,
+	.ops = &clk_rcg2_shared_ops,
+};
+
 static struct clk_rcg2 disp_cc_mdss_vsync_clk_src = {
 	.cmd_rcgr = 0x20f8,
 	.mnd_width = 0,
@@ -1254,6 +1293,7 @@ static const struct qcom_cc_desc disp_cc_sm8250_desc = {
 
 static const struct of_device_id disp_cc_sm8250_match_table[] = {
 	{ .compatible = "qcom,sc8180x-dispcc" },
+	{ .compatible = "qcom,sm7250-dispcc" },
 	{ .compatible = "qcom,sm8150-dispcc" },
 	{ .compatible = "qcom,sm8250-dispcc" },
 	{ .compatible = "qcom,sm8350-dispcc" },
@@ -1280,7 +1320,7 @@ static int disp_cc_sm8250_probe(struct platform_device *pdev)
 		return PTR_ERR(regmap);
 	}
 
-	/* Apply differences for SM8150 and SM8350 */
+	/* Apply differences for SM7250, SM8150 and SM8350 */
 	BUILD_BUG_ON(CLK_ALPHA_PLL_TYPE_TRION != CLK_ALPHA_PLL_TYPE_LUCID);
 	if (of_device_is_compatible(pdev->dev.of_node, "qcom,sc8180x-dispcc") ||
 	    of_device_is_compatible(pdev->dev.of_node, "qcom,sm8150-dispcc")) {
@@ -1369,7 +1409,39 @@ static int disp_cc_sm8250_probe(struct platform_device *pdev)
 		disp_cc_sm8250_clocks[DISP_CC_MDSS_EDP_GTC_CLK_SRC] = NULL;
 	}
 
-	if (of_device_is_compatible(pdev->dev.of_node, "qcom,sm8350-dispcc")) {
+	if (of_device_is_compatible(pdev->dev.of_node, "qcom,sm7250-dispcc")) {
+		disp_cc_pll0_config.user_ctl_val = 0x00000001;
+		disp_cc_pll0_config.test_ctl_hi1_val = 0x01800000;
+
+		disp_cc_mdss_ahb_clk_src.clkr.hw.init = &disp_cc_mdss_ahb_clk_src_init_sm7250;
+		disp_cc_mdss_mdp_clk_src.clkr.hw.init = &disp_cc_mdss_mdp_clk_src_init_sm7250;
+		disp_cc_mdss_rot_clk_src.clkr.hw.init = &disp_cc_mdss_rot_clk_src_init_sm7250;
+
+		/* No PLL1, second DP link or eDP */
+		disp_cc_sm8250_clocks[DISP_CC_PLL1] = NULL;
+		disp_cc_sm8250_clocks[DISP_CC_MDSS_DP_AUX1_CLK] = NULL;
+		disp_cc_sm8250_clocks[DISP_CC_MDSS_DP_AUX1_CLK_SRC] = NULL;
+		disp_cc_sm8250_clocks[DISP_CC_MDSS_DP_LINK1_CLK] = NULL;
+		disp_cc_sm8250_clocks[DISP_CC_MDSS_DP_LINK1_CLK_SRC] = NULL;
+		disp_cc_sm8250_clocks[DISP_CC_MDSS_DP_LINK1_DIV_CLK_SRC] = NULL;
+		disp_cc_sm8250_clocks[DISP_CC_MDSS_DP_LINK1_INTF_CLK] = NULL;
+		disp_cc_sm8250_clocks[DISP_CC_MDSS_DP_PIXEL2_CLK] = NULL;
+		disp_cc_sm8250_clocks[DISP_CC_MDSS_DP_PIXEL2_CLK_SRC] = NULL;
+		disp_cc_sm8250_clocks[DISP_CC_MDSS_EDP_AUX_CLK] = NULL;
+		disp_cc_sm8250_clocks[DISP_CC_MDSS_EDP_AUX_CLK_SRC] = NULL;
+		disp_cc_sm8250_clocks[DISP_CC_MDSS_EDP_GTC_CLK] = NULL;
+		disp_cc_sm8250_clocks[DISP_CC_MDSS_EDP_GTC_CLK_SRC] = NULL;
+		disp_cc_sm8250_clocks[DISP_CC_MDSS_EDP_LINK_CLK] = NULL;
+		disp_cc_sm8250_clocks[DISP_CC_MDSS_EDP_LINK_CLK_SRC] = NULL;
+		disp_cc_sm8250_clocks[DISP_CC_MDSS_EDP_LINK_DIV_CLK_SRC] = NULL;
+		disp_cc_sm8250_clocks[DISP_CC_MDSS_EDP_LINK_INTF_CLK] = NULL;
+		disp_cc_sm8250_clocks[DISP_CC_MDSS_EDP_PIXEL_CLK] = NULL;
+		disp_cc_sm8250_clocks[DISP_CC_MDSS_EDP_PIXEL_CLK_SRC] = NULL;
+	}
+
+	if (of_device_is_compatible(pdev->dev.of_node, "qcom,sm7250-dispcc")) {
+		clk_lucid_pll_configure(&disp_cc_pll0, regmap, &disp_cc_pll0_config);
+	} else if (of_device_is_compatible(pdev->dev.of_node, "qcom,sm8350-dispcc")) {
 		clk_lucid_5lpe_pll_configure(&disp_cc_pll0, regmap, &disp_cc_pll0_config);
 		clk_lucid_5lpe_pll_configure(&disp_cc_pll1, regmap, &disp_cc_pll1_config);
 	} else {
