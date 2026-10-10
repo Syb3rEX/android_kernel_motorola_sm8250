@@ -32,6 +32,7 @@ properties:
               - qcom,sc8280xp-refgen-regulator
               - qcom,sm6350-refgen-regulator
               - qcom,sm6375-refgen-regulator
+              - qcom,sm7250-refgen-regulator
               - qcom,sm8350-refgen-regulator
           - const: qcom,sm8250-refgen-regulator
 
