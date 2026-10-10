@@ -447,6 +447,8 @@
 		backlight = <&pm8150l_wled>;
 		reset-gpios = <&pm8150l_gpios 3 GPIO_ACTIVE_LOW>;
 		vddio-supply = <&vreg_l1c_1p8>;
+		vsp-supply = <&pm8150l_lcdb_ldo>;
+		vsn-supply = <&pm8150l_lcdb_ncp>;
 
 		pinctrl-0 = <&panel_reset_n>;
 		pinctrl-names = "default";
@@ -498,6 +500,24 @@
 		bias-pull-up;
 		input-enable;
 	};
+};
+
+&pm8150l_lcdb {
+	status = "okay";
+};
+
+&pm8150l_lcdb_ldo {
+	regulator-name = "lcdb_ldo";
+	regulator-min-microvolt = <5500000>;
+	regulator-max-microvolt = <5500000>;
+	regulator-boot-on;
+};
+
+&pm8150l_lcdb_ncp {
+	regulator-name = "lcdb_ncp";
+	regulator-min-microvolt = <5500000>;
+	regulator-max-microvolt = <5500000>;
+	regulator-boot-on;
 };
 
 &pm8150l_wled {
