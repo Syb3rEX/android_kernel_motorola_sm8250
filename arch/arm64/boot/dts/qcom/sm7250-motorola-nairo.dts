@@ -56,6 +56,16 @@
 			stride = <(1080 * 4)>;
 			format = "a8r8g8b8";
 			backlight = <&pm8150l_wled>;
+			/*
+			 * The display engine keeps scanning this out: hold its
+			 * memory paths, with the downstream SDE "on" vote (ib
+			 * 6.4 GB/s per MDP port, qcom,sde-data-bus).
+			 */
+			interconnects = <&mmss_noc MASTER_MDP_PORT0 QCOM_ICC_TAG_ALWAYS
+					 &mc_virt SLAVE_EBI_CH0 QCOM_ICC_TAG_ALWAYS>,
+					<&mmss_noc MASTER_MDP_PORT1 QCOM_ICC_TAG_ALWAYS
+					 &mc_virt SLAVE_EBI_CH0 QCOM_ICC_TAG_ALWAYS>;
+			peak-kBps = <6400000>;
 		};
 	};
 
