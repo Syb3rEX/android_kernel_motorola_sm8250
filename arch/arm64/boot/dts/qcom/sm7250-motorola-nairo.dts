@@ -551,6 +551,20 @@
 	status = "okay";
 };
 
+&remoteproc_adsp {
+	/*
+	 * Downstream's adsp-loader picks the image from the adsp_variant fuse;
+	 * on this phone that is adsp2 (adsp.mdt never starts).
+	 */
+	firmware-name = "qcom/sm7250/motorola/nairo/adsp2.mdt";
+	status = "okay";
+};
+
+&remoteproc_cdsp {
+	firmware-name = "qcom/sm7250/motorola/nairo/cdsp.mdt";
+	status = "okay";
+};
+
 &remoteproc_mpss {
 	firmware-name = "qcom/sm7250/motorola/nairo/modem.mdt";
 	status = "okay";
