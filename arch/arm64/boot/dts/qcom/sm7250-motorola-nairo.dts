@@ -536,6 +536,13 @@
 	qcom,current-limit-microamp = <25000>;
 	qcom,ovp-millivolt = <20500>;
 	qcom,num-strings = <4>;
+	/*
+	 * Follow the panel's content-adaptive backlight (CABC) signal, as
+	 * downstream does, except below brightness 200 where downstream
+	 * switches it off (mmi,low-bl-threshold).
+	 */
+	qcom,cabc-sel = <1>;
+	qcom,cabc-min-brightness = <200>;
 
 	status = "okay";
 };
