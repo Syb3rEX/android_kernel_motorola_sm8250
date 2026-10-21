@@ -10,6 +10,7 @@
 #include <linux/of_irq.h>
 #include <linux/interrupt.h>
 #include <linux/platform_device.h>
+#include <linux/pm_wakeup.h>
 #include <linux/mailbox_client.h>
 #include <linux/mfd/syscon.h>
 #include <linux/slab.h>
@@ -45,6 +46,8 @@ struct qcom_glink_smem {
 	struct mbox_chan *mbox_chan;
 
 	u32 remote_pid;
+
+	bool suspended;
 };
 
 struct glink_smem_pipe {
@@ -212,10 +215,48 @@ static irqreturn_t qcom_glink_smem_intr(int irq, void *data)
 {
 	struct qcom_glink_smem *smem = data;
 
+	/*
+	 * The IRQ is IRQF_NO_SUSPEND, so it is never armed for wakeup and
+	 * cannot end s2idle by itself. Report a hard wakeup event instead,
+	 * but only once the edge is suspended: drivers and userspace still
+	 * talk to the remote while the system is going down, and that
+	 * traffic must not abort the suspend. This is a no-op unless
+	 * wakeup was enabled for the edge.
+	 */
+	if (READ_ONCE(smem->suspended))
+		pm_wakeup_dev_event(&smem->dev, 0, true);
+
 	qcom_glink_native_rx(smem->glink);
 
 	return IRQ_HANDLED;
 }
+
+static int qcom_glink_smem_suspend_noirq(struct device *dev)
+{
+	struct qcom_glink_smem *smem = container_of(dev, struct qcom_glink_smem, dev);
+
+	WRITE_ONCE(smem->suspended, true);
+
+	return 0;
+}
+
+static int qcom_glink_smem_resume_noirq(struct device *dev)
+{
+	struct qcom_glink_smem *smem = container_of(dev, struct qcom_glink_smem, dev);
+
+	WRITE_ONCE(smem->suspended, false);
+
+	return 0;
+}
+
+static const struct dev_pm_ops qcom_glink_smem_pm_ops = {
+	NOIRQ_SYSTEM_SLEEP_PM_OPS(qcom_glink_smem_suspend_noirq,
+				  qcom_glink_smem_resume_noirq)
+};
+
+static const struct device_type qcom_glink_smem_type = {
+	.pm = &qcom_glink_smem_pm_ops,
+};
 
 static void qcom_glink_smem_release(struct device *dev)
 {
@@ -245,6 +286,7 @@ struct qcom_glink_smem *qcom_glink_smem_register(struct device *parent,
 
 	dev->parent = parent;
 	dev->of_node = node;
+	dev->type = &qcom_glink_smem_type;
 	dev->release = qcom_glink_smem_release;
 	dev_set_name(dev, "%s:%pOFn", dev_name(parent->parent), node);
 	ret = device_register(dev);
@@ -353,6 +395,13 @@ struct qcom_glink_smem *qcom_glink_smem_register(struct device *parent,
 
 	smem->glink = glink;
 
+	/*
+	 * Messages from the remote, e.g. an incoming call or SMS from the
+	 * modem, can wake the system, but keep it disabled by default so
+	 * userspace can enable it only for the edges it cares about.
+	 */
+	device_set_wakeup_capable(dev, true);
+
 	enable_irq(smem->irq);
 
 	return smem;
@@ -372,6 +421,12 @@ void qcom_glink_smem_unregister(struct qcom_glink_smem *smem)
 	struct qcom_glink *glink = smem->glink;
 
 	disable_irq(smem->irq);
+
+	/*
+	 * Drop the wakeup source first: its device is a child of the edge,
+	 * and qcom_glink_native_remove() unregisters every child.
+	 */
+	device_init_wakeup(&smem->dev, false);
 
 	qcom_glink_native_remove(glink);
 
