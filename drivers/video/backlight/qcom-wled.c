@@ -197,6 +197,8 @@ struct wled {
 	bool disabled_by_short;
 	bool has_short_detect;
 	bool cabc_disabled;
+	u32 cabc_min_brightness;
+	bool cabc_low;
 	int short_irq;
 	int ovp_irq;
 
@@ -473,6 +475,8 @@ static int wled5_ovp_delay(struct wled *wled)
 	return delay_us;
 }
 
+static int wled5_cabc_config(struct wled *wled, bool enable);
+
 static int wled_update_status(struct backlight_device *bl)
 {
 	struct wled *wled = bl_get_data(bl);
@@ -481,6 +485,19 @@ static int wled_update_status(struct backlight_device *bl)
 
 	mutex_lock(&wled->lock);
 	if (brightness) {
+		/*
+		 * Content-adaptive dimming is distracting at low brightness:
+		 * follow the panel's CABC signal only above the threshold.
+		 */
+		if (wled->version == 5 && wled->cfg.cabc_sel &&
+		    wled->cabc_min_brightness &&
+		    wled->cabc_low != (brightness < wled->cabc_min_brightness)) {
+			wled->cabc_low = brightness < wled->cabc_min_brightness;
+			rc = wled5_cabc_config(wled, !wled->cabc_low);
+			if (rc < 0)
+				goto unlock_mutex;
+		}
+
 		rc = wled->wled_set_brightness(wled, brightness);
 		if (rc < 0) {
 			dev_err(wled->dev, "wled failed to set brightness rc:%d\n",
@@ -1744,6 +1761,9 @@ static int wled_probe(struct platform_device *pdev)
 	rc = wled_configure(wled);
 	if (rc)
 		return rc;
+
+	device_property_read_u32(&pdev->dev, "qcom,cabc-min-brightness",
+				 &wled->cabc_min_brightness);
 
 	val = WLED3_SINK_REG_BRIGHT_MAX;
 	of_property_read_u32(pdev->dev.of_node, "max-brightness", &val);
