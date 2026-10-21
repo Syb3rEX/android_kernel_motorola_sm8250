@@ -161,12 +161,14 @@ static int q6voice_put_mixer(struct snd_kcontrol *kcontrol,
 		return -EINVAL;
 	}
 
+	/* (dis)connect the backend first: a running call moves onto it */
+	snd_soc_dapm_mixer_update_power(dapm, kcontrol, val, NULL);
+
 	if (val)
 		q6voice_set_port(v, path, capture, mc->reg);
 	else if (q6voice_get_port(v, path, capture) == mc->reg)
 		q6voice_set_port(v, path, capture, 0);
 
-	snd_soc_dapm_mixer_update_power(dapm, kcontrol, val, NULL);
 	return 1;
 }
 

@@ -180,6 +180,10 @@ static void q6voice_path_stop(struct q6voice_path *p)
 	if (ret)
 		dev_err(dev, "failed to stop voice: %d\n", ret);
 
+	/* a failed restart leaves no vocproc behind */
+	if (!cvp)
+		return;
+
 	ret = q6mvm_attach(mvm, cvp, false);
 	if (ret)
 		dev_err(dev, "failed to detach cvp from mvm: %d\n", ret);
@@ -187,6 +191,23 @@ static void q6voice_path_stop(struct q6voice_path *p)
 	ret = q6cvp_enable(cvp, false);
 	if (ret)
 		dev_err(dev, "failed to disable cvp: %d\n", ret);
+}
+
+/* The vocproc is created for a pair of ports: rebuild it on new ones */
+static void q6voice_path_restart(struct q6voice_path *p)
+{
+	struct q6voice_session **cvp = &p->runtime->sessions[Q6VOICE_SERVICE_CVP];
+	int ret;
+
+	q6voice_path_stop(p);
+	if (*cvp) {
+		q6voice_session_release(*cvp);
+		*cvp = NULL;
+	}
+
+	ret = q6voice_path_start(p);
+	if (ret)
+		dev_err(p->v->dev, "failed to restart path %d: %d\n", p->type, ret);
 }
 
 static void q6voice_path_destroy(struct q6voice_path *p)
@@ -296,11 +317,20 @@ void q6voice_set_port(struct q6voice *v, enum q6voice_path_type path,
 		      bool capture, int index)
 {
 	struct q6voice_path *p = &v->paths[path];
+	int *port = capture ? &p->tx_port : &p->rx_port;
 
-	if (capture)
-		p->tx_port = index;
-	else
-		p->rx_port = index;
+	mutex_lock(&p->lock);
+	if (*port != index) {
+		*port = index;
+		/*
+		 * Moving a running call to another device (speakerphone):
+		 * unrouting the old port (index 0) only takes effect with
+		 * the next port.
+		 */
+		if (index && p->runtime && p->runtime->started == 3)
+			q6voice_path_restart(p);
+	}
+	mutex_unlock(&p->lock);
 }
 EXPORT_SYMBOL_GPL(q6voice_set_port);
 
