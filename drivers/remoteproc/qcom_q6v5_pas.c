@@ -365,7 +365,7 @@ static int qcom_pas_start(struct rproc *rproc)
 	ret = qcom_pas_prepare_and_auth_reset(pas->pas_ctx);
 	if (ret) {
 		dev_err(pas->dev,
-			"failed to authenticate image and release reset\n");
+			"failed to authenticate image and release reset: %d\n", ret);
 		goto unmap_carveout;
 	}
 
