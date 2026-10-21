@@ -599,6 +599,14 @@
 	status = "okay";
 };
 
+&q6afedai {
+	/* playback on SD1, as downstream (qcom,msm-mi2s-rx-lines = <2>) */
+	dai@18 {
+		reg = <SECONDARY_MI2S_RX>;
+		qcom,sd-lines = <1>;
+	};
+};
+
 &q6asmdai {
 	/* a front end uses one DSP session for both directions: split them */
 	dai@0 {
@@ -609,6 +617,11 @@
 	dai@1 {
 		reg = <MSM_FRONTEND_DAI_MULTIMEDIA2>;
 		direction = <Q6ASM_DAI_TX>;
+	};
+
+	dai@2 {
+		reg = <MSM_FRONTEND_DAI_MULTIMEDIA3>;
+		direction = <Q6ASM_DAI_RX>;
 	};
 };
 
@@ -638,6 +651,8 @@
 &sound {
 	compatible = "qcom,sm8250-sndcard";
 	model = "Motorola Moto G 5G Plus";
+	pinctrl-0 = <&sec_mi2s_active>;
+	pinctrl-names = "default";
 	audio-routing =
 		"IN1_HPHL", "HPHL_OUT",
 		"IN2_HPHR", "HPHR_OUT",
@@ -666,6 +681,14 @@
 		};
 	};
 
+	mm3-dai-link {
+		link-name = "MultiMedia3";
+
+		cpu {
+			sound-dai = <&q6asmdai MSM_FRONTEND_DAI_MULTIMEDIA3>;
+		};
+	};
+
 	wcd-playback-dai-link {
 		link-name = "WCD Playback";
 
@@ -675,6 +698,22 @@
 
 		codec {
 			sound-dai = <&wcd938x 0>, <&swr1 0>, <&rxmacro 0>;
+		};
+
+		platform {
+			sound-dai = <&q6routing>;
+		};
+	};
+
+	speaker-dai-link {
+		link-name = "Speaker Playback";
+
+		cpu {
+			sound-dai = <&q6afedai SECONDARY_MI2S_RX>;
+		};
+
+		codec {
+			sound-dai = <&speaker_amp>;
 		};
 
 		platform {
@@ -752,6 +791,16 @@
 		awinic,cont-td = <0x6c>;
 		awinic,cont-zc-threshold = <0xff1>;
 	};
+
+	/* speaker amplifier on secondary MI2S */
+	speaker_amp: audio-amplifier@34 {
+		compatible = "awinic,aw882xx";
+		reg = <0x34>;
+		reset-gpios = <&tlmm 90 GPIO_ACTIVE_LOW>;
+		firmware-name = "qcom/sm7250/motorola/nairo/aw882xx_spk_reg.bin";
+		sound-name-prefix = "Speaker";
+		#sound-dai-cells = <0>;
+	};
 };
 
 &spi7 {
@@ -808,6 +857,13 @@
 		function = "gpio";
 		drive-strength = <2>;
 		bias-pull-up;
+	};
+
+	sec_mi2s_active: sec-mi2s-active-state {
+		pins = "gpio70", "gpio71", "gpio72", "gpio74";
+		function = "sec_mi2s";
+		drive-strength = <8>;
+		bias-disable;
 	};
 
 	wcd938x_reset_default: wcd938x-reset-default-state {
