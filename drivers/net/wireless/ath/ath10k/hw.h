@@ -638,6 +638,11 @@ struct ath10k_hw_params {
 
 	/* The hardware support multicast frame registrations */
 	bool mcast_frame_registration;
+
+	/* The firmware advertises thermal throttling but never answers a
+	 * temperature request
+	 */
+	bool no_temperature_read;
 };
 
 struct htt_resp;
