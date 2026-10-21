@@ -120,6 +120,12 @@
 		compatible = "simple-battery";
 		charge-full-design-microamp-hours = <5000000>;
 		voltage-min-design-microvolt = <3200000>;
+		/*
+		 * Downstream learns the battery resistance at runtime; this is
+		 * the voltage drop per ampere measured at about 95% charge,
+		 * connector and sense path included.
+		 */
+		factory-internal-resistance-micro-ohms = <220000>;
 
 		/* qcom,lz50-amperex-5000mah qcom,pc-temp-v2-lut, from the downstream DT */
 		ocv-capacity-celsius = <(-10) (0) (10) (25) (40) (50)>;
