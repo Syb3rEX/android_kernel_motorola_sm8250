@@ -596,6 +596,28 @@
 	status = "okay";
 };
 
+&i2c9 {
+	clock-frequency = <400000>;
+
+	status = "okay";
+
+	/* LRA vibration motor driver; tuning values from the downstream DT */
+	haptics@5a {
+		compatible = "awinic,aw8695";
+		reg = <0x5a>;
+		reset-gpios = <&tlmm 65 GPIO_ACTIVE_LOW>;
+		pinctrl-0 = <&haptics_reset_n>;
+		pinctrl-names = "default";
+
+		awinic,f0-decihertz = <2350>;
+		awinic,cont-drive-level = <0x6e>;
+		awinic,cont-overdrive-level = <0x78>;
+		awinic,cont-brake-cycles = <3>;
+		awinic,cont-td = <0x6c>;
+		awinic,cont-zc-threshold = <0xff1>;
+	};
+};
+
 &spi7 {
 	status = "okay";
 
@@ -650,6 +672,13 @@
 		function = "gpio";
 		drive-strength = <2>;
 		bias-pull-up;
+	};
+
+	haptics_reset_n: haptics-reset-n-state {
+		pins = "gpio65";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
 	};
 };
 
