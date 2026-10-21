@@ -238,7 +238,49 @@ static int q6voice_put_topology_kctrl(struct snd_kcontrol *kcontrol,
 	return 1;
 }
 
+/* switch on = sound passes, as for an ALSA mute switch */
+static int q6voice_get_switch_kctrl(struct snd_kcontrol *kcontrol,
+				    struct snd_ctl_elem_value *ucontrol)
+{
+	struct snd_soc_component *c = snd_kcontrol_chip(kcontrol);
+	struct soc_mixer_control *mc =
+		(struct soc_mixer_control *)kcontrol->private_value;
+	struct q6voice *v = snd_soc_component_get_drvdata(c);
+	enum q6voice_path_type path = q6voice_get_path(mc->reg);
+
+	if (path >= Q6VOICE_PATH_COUNT)
+		return -EINVAL;
+
+	ucontrol->value.integer.value[0] = !q6voice_get_mute(v, path, !!mc->shift);
+	return 0;
+}
+
+static int q6voice_put_switch_kctrl(struct snd_kcontrol *kcontrol,
+				    struct snd_ctl_elem_value *ucontrol)
+{
+	struct snd_soc_component *c = snd_kcontrol_chip(kcontrol);
+	struct soc_mixer_control *mc =
+		(struct soc_mixer_control *)kcontrol->private_value;
+	struct q6voice *v = snd_soc_component_get_drvdata(c);
+	enum q6voice_path_type path = q6voice_get_path(mc->reg);
+	bool capture = !!mc->shift;
+	bool mute = !ucontrol->value.integer.value[0];
+	int ret;
+
+	if (path >= Q6VOICE_PATH_COUNT)
+		return -EINVAL;
+	if (mute == q6voice_get_mute(v, path, capture))
+		return 0;
+
+	ret = q6voice_set_mute(v, path, capture, mute);
+	return ret ? ret : 1;
+}
+
 static const struct snd_kcontrol_new q6voice_kcontrols[] = {
+	SOC_SINGLE_EXT("VoiceMMode1 Capture Switch", VOICEMMODE1, 1, 1, 0,
+		       q6voice_get_switch_kctrl, q6voice_put_switch_kctrl),
+	SOC_SINGLE_EXT("VoiceMMode1 Playback Switch", VOICEMMODE1, 0, 1, 0,
+		       q6voice_get_switch_kctrl, q6voice_put_switch_kctrl),
 	SOC_SINGLE_EXT("VoiceMMode1 TX Topology", VOICEMMODE1, 1, S32_MAX, 0,
 		       q6voice_get_topology_kctrl, q6voice_put_topology_kctrl),
 	SOC_SINGLE_EXT("VoiceMMode1 RX Topology", VOICEMMODE1, 0, S32_MAX, 0,

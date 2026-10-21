@@ -27,6 +27,7 @@ struct q6voice_path {
 	enum q6voice_path_type type;
 	int tx_port, rx_port;
 	u32 tx_topo, rx_topo;
+	bool mute[2];		/* indexed by capture */
 	/* Serialize access to voice path session */
 	struct mutex lock;
 	struct q6voice_path_runtime *runtime;
@@ -105,6 +106,12 @@ static int q6voice_path_start(struct q6voice_path *p)
 		dev_err(dev, "failed to enable cvp: %d\n", ret);
 		goto cvp_err;
 	}
+
+	/* a new vocproc starts unmuted */
+	if (p->mute[true])
+		q6cvp_set_mute(cvp, true, true);
+	if (p->mute[false])
+		q6cvp_set_mute(cvp, false, true);
 
 	ret = q6mvm_attach(mvm, cvp, true);
 	if (ret) {
@@ -357,6 +364,31 @@ void q6voice_set_topology(struct q6voice *v, enum q6voice_path_type path,
 		p->rx_topo = topo;
 }
 EXPORT_SYMBOL_GPL(q6voice_set_topology);
+
+bool q6voice_get_mute(struct q6voice *v, enum q6voice_path_type path,
+		      bool capture)
+{
+	return v->paths[path].mute[capture];
+}
+EXPORT_SYMBOL_GPL(q6voice_get_mute);
+
+int q6voice_set_mute(struct q6voice *v, enum q6voice_path_type path,
+		     bool capture, bool mute)
+{
+	struct q6voice_path *p = &v->paths[path];
+	int ret = 0;
+
+	mutex_lock(&p->lock);
+	p->mute[capture] = mute;
+	if (p->runtime && p->runtime->started == 3 &&
+	    p->runtime->sessions[Q6VOICE_SERVICE_CVP])
+		ret = q6cvp_set_mute(p->runtime->sessions[Q6VOICE_SERVICE_CVP],
+				     capture, mute);
+	mutex_unlock(&p->lock);
+
+	return ret;
+}
+EXPORT_SYMBOL_GPL(q6voice_set_mute);
 
 MODULE_AUTHOR("Stephan Gerhold <stephan@gerhold.net>");
 MODULE_DESCRIPTION("Q6Voice driver");
