@@ -15,6 +15,7 @@
 #include <dt-bindings/pinctrl/qcom,pmic-gpio.h>
 #include <dt-bindings/regulator/qcom,rpmh-regulator.h>
 #include <dt-bindings/sound/qcom,q6asm.h>
+#include <dt-bindings/sound/qcom,q6voice.h>
 
 #include "sm7250.dtsi"
 #include "pm8150.dtsi"
@@ -607,6 +608,27 @@
 	};
 };
 
+&q6cvp {
+	status = "okay";
+};
+
+&q6cvs {
+	status = "okay";
+};
+
+&q6mvm {
+	status = "okay";
+};
+
+&q6voicedai {
+	/* CVD 2.3+ protocol of the lito ADSP */
+	qcom,cvd-v2.3;
+
+	dai@1 {
+		reg = <VOICEMMODE1>;
+	};
+};
+
 &q6asmdai {
 	/* a front end uses one DSP session for both directions: split them */
 	dai@0 {
@@ -686,6 +708,14 @@
 
 		cpu {
 			sound-dai = <&q6asmdai MSM_FRONTEND_DAI_MULTIMEDIA3>;
+		};
+	};
+
+	voicemmode1-dai-link {
+		link-name = "VoiceMMode1";
+
+		cpu {
+			sound-dai = <&q6voicedai VOICEMMODE1>;
 		};
 	};
 
