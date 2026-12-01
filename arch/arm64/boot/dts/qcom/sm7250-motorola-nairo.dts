@@ -583,6 +583,14 @@
 	status = "okay";
 };
 
+&soc {
+	/* PS_HOLD, as in the downstream DT: lets warm reboots keep DDR (pstore) */
+	restart@c264000 {
+		compatible = "qcom,pshold";
+		reg = <0x0 0x0c264000 0x0 0x4>;
+	};
+};
+
 &pon {
 	mode-bootloader = <0x2>;
 	mode-recovery = <0x1>;
