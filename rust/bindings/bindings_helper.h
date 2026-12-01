@@ -104,7 +104,7 @@
  * The driver-core Rust code needs to know about some C driver-core private
  * structures.
  */
-#include <../../drivers/base/base.h>
+#include "../../drivers/base/base.h"
 
 #if defined(CONFIG_DRM_PANIC_SCREEN_QR_CODE)
 // Used by `#[export]` in `drivers/gpu/drm/drm_panic_helper_qr.rs`.
