@@ -3,6 +3,7 @@
 
 #include <linux/delay.h>
 #include <linux/errno.h>
+#include <linux/input.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/of.h>
@@ -11,7 +12,9 @@
 #include <linux/reboot.h>
 #include <linux/reboot-mode.h>
 #include <linux/regmap.h>
+#include <linux/slab.h>
 #include <linux/spmi.h>
+#include <linux/workqueue.h>
 
 #define PON_DVDD_RB_SPARE		0x8d
 #define PON_SOFT_RB_SPARE		0x8f
@@ -56,6 +59,108 @@ static int qcom_pon_reboot_mode_write(struct reboot_mode_driver *reboot,
 					 pon->bootloader_flag : 0);
 
 	return ret;
+}
+
+/*
+ * Power + volume up + volume down: warm reboot to recovery, so the pstore
+ * records of a hung boot survive and can be read there. pm8941-pwrkey sets
+ * the PS_HOLD reset type to warm reset when reboot_mode is REBOOT_WARM.
+ */
+static bool combo_power, combo_vol_down, combo_vol_up;
+
+static void combo_work_func(struct work_struct *work)
+{
+	reboot_mode = REBOOT_WARM;
+	kernel_restart("recovery");
+}
+
+static DECLARE_WORK(combo_work, combo_work_func);
+
+static void combo_event(struct input_handle *handle, unsigned int type,
+			unsigned int code, int value)
+{
+	if (type != EV_KEY)
+		return;
+
+	switch (code) {
+	case KEY_POWER:
+		combo_power = value;
+		break;
+	case KEY_VOLUMEDOWN:
+		combo_vol_down = value;
+		break;
+	case KEY_VOLUMEUP:
+		combo_vol_up = value;
+		break;
+	default:
+		return;
+	}
+
+	if (combo_power && combo_vol_down && combo_vol_up)
+		schedule_work(&combo_work);
+}
+
+static int combo_connect(struct input_handler *handler, struct input_dev *dev,
+			 const struct input_device_id *id)
+{
+	struct input_handle *handle;
+	int error;
+
+	handle = kzalloc(sizeof(*handle), GFP_KERNEL);
+	if (!handle)
+		return -ENOMEM;
+
+	handle->dev = dev;
+	handle->handler = handler;
+	handle->name = handler->name;
+
+	error = input_register_handle(handle);
+	if (error)
+		goto err_free;
+
+	error = input_open_device(handle);
+	if (error)
+		goto err_unregister;
+
+	return 0;
+
+err_unregister:
+	input_unregister_handle(handle);
+err_free:
+	kfree(handle);
+	return error;
+}
+
+static void combo_disconnect(struct input_handle *handle)
+{
+	input_close_device(handle);
+	input_unregister_handle(handle);
+	kfree(handle);
+}
+
+static const struct input_device_id combo_ids[] = {
+	{
+		.flags = INPUT_DEVICE_ID_MATCH_EVBIT,
+		.evbit = { BIT_MASK(EV_KEY) },
+	},
+	{ },
+};
+
+static struct input_handler combo_handler = {
+	.event = combo_event,
+	.connect = combo_connect,
+	.disconnect = combo_disconnect,
+	.name = "qcom-pon-combo",
+	.id_table = combo_ids,
+};
+
+static bool combo_registered;
+
+static void combo_unregister(void *data)
+{
+	input_unregister_handler(&combo_handler);
+	cancel_work_sync(&combo_work);
+	combo_registered = false;
 }
 
 static int qcom_pon_probe(struct platform_device *pdev)
@@ -111,6 +216,13 @@ static int qcom_pon_probe(struct platform_device *pdev)
 		if (error) {
 			dev_err(&pdev->dev, "can't register reboot mode\n");
 			return error;
+		}
+
+		/* one handler, even with several PON devices */
+		if (!combo_registered && !input_register_handler(&combo_handler)) {
+			combo_registered = true;
+			devm_add_action_or_reset(&pdev->dev, combo_unregister,
+						 NULL);
 		}
 	}
 
