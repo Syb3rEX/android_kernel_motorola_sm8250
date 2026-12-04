@@ -203,12 +203,13 @@ static int nt36672c_unprepare(struct drm_panel *panel)
 }
 
 /*
- * The panel changes refresh rate with the vertical front porch at a fixed
- * pixel clock, as the downstream dfps_immediate_porch_mode_vfp: 1316 lines
- * at 60 Hz, 27 at 90 Hz.
+ * The panel changes refresh rate with the vertical front porch, as the
+ * downstream dfps_immediate_porch_mode_vfp: 1316 lines at 60 Hz, 27 at
+ * 90 Hz. The clock is per mode so that each reports its exact rate (one
+ * fixed clock gives 90.0115 Hz, which Android's 90 Hz limits leave out).
  */
 #define NT36672C_MODE(fps, vfp) {					\
-	.clock = (1080 + 172 + 8 + 152) * (2520 + 1316 + 4 + 26) * 60 / 1000, \
+	.clock = (1080 + 172 + 8 + 152) * (2520 + (vfp) + 4 + 26) * (fps) / 1000, \
 	.hdisplay = 1080,						\
 	.hsync_start = 1080 + 172,					\
 	.hsync_end = 1080 + 172 + 8,					\
@@ -222,8 +223,8 @@ static int nt36672c_unprepare(struct drm_panel *panel)
 }
 
 static const struct drm_display_mode nt36672c_tianma_modes[] = {
+	NT36672C_MODE(90, 27),	/* preferred */
 	NT36672C_MODE(60, 1316),
-	NT36672C_MODE(90, 27),
 };
 
 static int nt36672c_get_modes(struct drm_panel *panel,
