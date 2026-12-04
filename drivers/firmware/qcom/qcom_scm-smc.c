@@ -220,6 +220,11 @@ int __scm_smc_call(struct device *dev, const struct qcom_scm_desc *desc,
 		res->result[2] = smc_res.a3;
 	}
 
+	/* nairo-dbg: raw TrustZone status of every PIL (PAS) call */
+	if (desc->svc == 0x02)
+		pr_info("nairo-pas-dbg: svc %u cmd %u arg0 0x%llx arg1 0x%llx arg2 0x%llx: a0 %ld a1 0x%lx a2 0x%lx\n",
+			desc->svc, desc->cmd, desc->args[0], desc->args[1], desc->args[2],
+			(long)smc_res.a0, smc_res.a1, smc_res.a2);
 	return (long)smc_res.a0 ? qcom_scm_remap_error(smc_res.a0) : 0;
 
 }

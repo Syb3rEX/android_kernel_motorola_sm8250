@@ -660,6 +660,9 @@ static int qcom_scm_pas_init_image(struct device *dev, u32 pas_id,
 	mdata_buf = dma_alloc_coherent(dev, size, &mdata_phys, GFP_KERNEL);
 	if (!mdata_buf)
 		return -ENOMEM;
+	/* LOCAL(nairo-ml) DEBUG: where the TZ is asked to read the metadata */
+	dev_info(dev, "nairo-survey: pas %u init_image metadata %zu bytes at %pad\n",
+		 pas_id, size, &mdata_phys);
 
 	memcpy(mdata_buf, metadata, size);
 
@@ -2721,6 +2724,64 @@ static const struct kernel_param_ops minidump_dest_param_ops = {
 module_param_cb(minidump_dest, &minidump_dest_param_ops, NULL, 0644);
 MODULE_PARM_DESC(minidump_dest, "Minidump SRAM destination: usb (default) or storage");
 
+/*
+ * LOCAL(nairo-ml) DEBUG: list what this TrustZone offers, once at probe, so
+ * the subsystems (GPU zap, ADSP, modem, venus, ICE...) can be planned
+ * against it. Remove after bring-up.
+ */
+static void qcom_scm_nairo_survey(struct qcom_scm *scm)
+{
+	static const struct { u32 svc, cmd; const char *name; } calls[] = {
+		{ QCOM_SCM_SVC_BOOT, QCOM_SCM_BOOT_SET_DLOAD_MODE, "boot.set_dload_mode" },
+		{ QCOM_SCM_SVC_BOOT, QCOM_SCM_BOOT_SET_REMOTE_STATE, "boot.set_remote_state" },
+		{ QCOM_SCM_SVC_BOOT, QCOM_SCM_BOOT_SDI_CONFIG, "boot.sdi_config" },
+		{ QCOM_SCM_SVC_PIL, QCOM_SCM_PIL_PAS_INIT_IMAGE, "pil.init_image" },
+		{ QCOM_SCM_SVC_PIL, QCOM_SCM_PIL_PAS_MEM_SETUP, "pil.mem_setup" },
+		{ QCOM_SCM_SVC_PIL, QCOM_SCM_PIL_PAS_AUTH_AND_RESET, "pil.auth_and_reset" },
+		{ QCOM_SCM_SVC_PIL, QCOM_SCM_PIL_PAS_SHUTDOWN, "pil.shutdown" },
+		{ QCOM_SCM_SVC_PIL, QCOM_SCM_PIL_PAS_IS_SUPPORTED, "pil.is_supported" },
+		{ QCOM_SCM_SVC_PIL, QCOM_SCM_PIL_PAS_MSS_RESET, "pil.mss_reset" },
+		{ QCOM_SCM_SVC_PIL, QCOM_SCM_PIL_PAS_GET_RSCTABLE, "pil.get_rsctable" },
+		{ QCOM_SCM_SVC_IO, QCOM_SCM_IO_READ, "io.read" },
+		{ QCOM_SCM_SVC_MP, QCOM_SCM_MP_RESTORE_SEC_CFG, "mp.restore_sec_cfg" },
+		{ QCOM_SCM_SVC_MP, QCOM_SCM_MP_IOMMU_SECURE_PTBL_SIZE, "mp.iommu_secure_ptbl_size" },
+		{ QCOM_SCM_SVC_MP, QCOM_SCM_MP_IOMMU_SECURE_PTBL_INIT, "mp.iommu_secure_ptbl_init" },
+		{ QCOM_SCM_SVC_MP, QCOM_SCM_MP_VIDEO_VAR, "mp.video_var" },
+		{ QCOM_SCM_SVC_MP, QCOM_SCM_MP_ASSIGN, "mp.assign" },
+		{ QCOM_SCM_SVC_MP, QCOM_SCM_MP_CP_SMMU_APERTURE_ID, "mp.cp_smmu_aperture_id" },
+		{ QCOM_SCM_SVC_MP, QCOM_SCM_MP_SHM_BRIDGE_ENABLE, "mp.shm_bridge_enable" },
+		{ QCOM_SCM_SVC_MP, QCOM_SCM_MP_SHM_BRIDGE_CREATE, "mp.shm_bridge_create" },
+		{ QCOM_SCM_SVC_ES, QCOM_SCM_ES_INVALIDATE_ICE_KEY, "es.invalidate_ice_key" },
+		{ QCOM_SCM_SVC_ES, QCOM_SCM_ES_CONFIG_SET_ICE_KEY, "es.config_set_ice_key" },
+		{ QCOM_SCM_SVC_ES, QCOM_SCM_ES_DERIVE_SW_SECRET, "es.derive_sw_secret" },
+		{ QCOM_SCM_SVC_ES, QCOM_SCM_ES_GENERATE_ICE_KEY, "es.generate_ice_key" },
+		{ QCOM_SCM_SVC_HDCP, QCOM_SCM_HDCP_INVOKE, "hdcp.invoke" },
+		{ QCOM_SCM_SVC_LMH, QCOM_SCM_LMH_LIMIT_DCVSH, "lmh.limit_dcvsh" },
+		{ QCOM_SCM_SVC_SMMU_PROGRAM, QCOM_SCM_SMMU_PT_FORMAT, "smmu.pt_format" },
+		{ QCOM_SCM_SVC_SMMU_PROGRAM, QCOM_SCM_SMMU_CONFIG_ERRATA1, "smmu.config_errata1" },
+		{ QCOM_SCM_SVC_OCMEM, QCOM_SCM_OCMEM_LOCK_CMD, "ocmem.lock" },
+		{ QCOM_SCM_SVC_WAITQ, QCOM_SCM_WAITQ_GET_WQ_CTX, "waitq.get_wq_ctx" },
+		{ QCOM_SCM_SVC_GPU, QCOM_SCM_SVC_GPU_INIT_REGS, "gpu.init_regs" },
+	};
+	/* PAS ids as used by the mainline drivers */
+	static const struct { u32 id; const char *name; } pas[] = {
+		{ 1, "adsp" }, { 4, "modem" }, { 9, "venus" }, { 12, "slpi" },
+		{ 13, "gpu-zap" }, { 15, "ipa" }, { 18, "cdsp" }, { 25, "npu" },
+	};
+	unsigned int i;
+
+	for (i = 0; i < ARRAY_SIZE(calls); i++)
+		dev_info(scm->dev, "nairo-survey: %-28s svc 0x%02x cmd 0x%02x: %s\n",
+			 calls[i].name, calls[i].svc, calls[i].cmd,
+			 __qcom_scm_is_call_available(scm->dev, calls[i].svc,
+						      calls[i].cmd) ? "yes" : "no");
+
+	for (i = 0; i < ARRAY_SIZE(pas); i++)
+		dev_info(scm->dev, "nairo-survey: pas %2u %-8s supported: %s\n",
+			 pas[i].id, pas[i].name,
+			 qcom_scm_pas_supported(scm->dev, pas[i].id) ? "yes" : "no");
+}
+
 static int qcom_scm_probe(struct platform_device *pdev)
 {
 	struct qcom_tzmem_pool_config pool_config;
@@ -2867,6 +2928,8 @@ static int qcom_scm_probe(struct platform_device *pdev)
 
 	/* Initialize the Gunyah watchdog platform device. */
 	qcom_scm_gunyah_wdt_init(scm);
+
+	qcom_scm_nairo_survey(scm);
 
 	return 0;
 }

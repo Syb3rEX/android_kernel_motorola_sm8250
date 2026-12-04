@@ -99,6 +99,8 @@ static int qcom_tzmem_init(void)
 	}
 
 	ret = qcom_scm_shm_bridge_enable(qcom_tzmem_dev);
+	/* LOCAL(nairo-ml) DEBUG: what the TZ answers */
+	dev_info(qcom_tzmem_dev, "nairo-survey: shm_bridge_enable: %d\n", ret);
 	if (ret == -EOPNOTSUPP)
 		goto notsupp;
 
