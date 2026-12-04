@@ -193,8 +193,13 @@ static inline void validate_fs_switch(struct fs_struct *old_fs)
 	if (old_fs != userspace_init_fs)
 		return;
 	pr_warn("VFS: Pid 1 stopped sharing filesystem state\n");
-	set_fs_root(userspace_init_fs, &init_fs.root);
-	set_fs_pwd(userspace_init_fs, &init_fs.root);
+	/*
+	 * LOCAL(nairo-ml): Android's init unshares its mount namespace
+	 * in PID 1 (SetupMountNamespaces) while its property service
+	 * thread keeps using the shared fs_struct. Pointing that at
+	 * nullfs makes every path lookup on the thread fail, so no
+	 * property can be set and boot hangs. Keep the old behaviour.
+	 */
 }
 
 struct fs_struct *switch_fs_struct(struct fs_struct *new_fs)
