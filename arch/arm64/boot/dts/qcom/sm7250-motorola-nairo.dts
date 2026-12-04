@@ -105,7 +105,15 @@
 				 <&gcc GCC_DISP_HF_AXI_CLK>,
 				 <&dispcc DISP_CC_MDSS_AHB_CLK>,
 				 <&dispcc DISP_CC_MDSS_MDP_CLK>,
-				 <&dispcc DISP_CC_MDSS_VSYNC_CLK>;
+				 <&dispcc DISP_CC_MDSS_VSYNC_CLK>,
+				 /*
+				  * LOCAL(nairo-ml): not the DSI0 link clocks (byte0,
+				  * pclk0): msm takes the link over and resets the
+				  * display, simplefb only bridges until then.
+				  */
+				 <&dispcc DISP_CC_MDSS_ESC0_CLK>,
+				 <&dispcc DISP_CC_MDSS_RSCC_AHB_CLK>,
+				 <&dispcc DISP_CC_MDSS_RSCC_VSYNC_CLK>;
 		};
 	};
 
