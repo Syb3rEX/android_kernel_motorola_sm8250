@@ -128,6 +128,14 @@ size_t drm_sysfb_build_fourcc_list(struct drm_device *dev,
 	 */
 	static const u32 extra_fourccs[] = {
 		DRM_FORMAT_XRGB8888,
+		/*
+		 * LOCAL(nairo-ml): Android's SurfaceFlinger composes physical
+		 * displays into RGBA_8888 (ABGR8888); accept the 32-bit RGB
+		 * orders too and ignore alpha on the opaque primary plane.
+		 */
+		DRM_FORMAT_ARGB8888,
+		DRM_FORMAT_ABGR8888,
+		DRM_FORMAT_XBGR8888,
 	};
 	static const size_t extra_nfourccs = ARRAY_SIZE(extra_fourccs);
 
@@ -200,6 +208,19 @@ static void drm_sysfb_memcpy(struct iosys_map *dst, const unsigned int *dst_pitc
 
 static drm_sysfb_blit_func drm_sysfb_get_blit_func(u32 dst_format, u32 src_format)
 {
+	/* LOCAL(nairo-ml): the primary plane is opaque, alpha is filler */
+	if (src_format == DRM_FORMAT_ARGB8888)
+		src_format = DRM_FORMAT_XRGB8888;
+	/*
+	 * LOCAL(nairo-ml): swapping R and B and setting alpha is symmetric,
+	 * so the XRGB8888 -> ABGR8888 helper also turns [AX]BGR8888 into
+	 * [AX]RGB8888 with opaque alpha (firmware framebuffers are often
+	 * described as ARGB8888, like nairo's a8r8g8b8).
+	 */
+	if ((src_format == DRM_FORMAT_ABGR8888 || src_format == DRM_FORMAT_XBGR8888) &&
+	    (dst_format == DRM_FORMAT_XRGB8888 || dst_format == DRM_FORMAT_ARGB8888))
+		return drm_fb_xrgb8888_to_abgr8888;
+
 	if (src_format == dst_format) {
 		return drm_sysfb_memcpy;
 	} else if (src_format == DRM_FORMAT_XRGB8888) {

@@ -120,8 +120,9 @@ void drm_sysfb_plane_helper_atomic_disable(struct drm_plane *plane,
 int drm_sysfb_plane_helper_get_scanout_buffer(struct drm_plane *plane,
 					      struct drm_scanout_buffer *sb);
 
+/* LOCAL(nairo-ml): room for the extra formats in drm_sysfb_build_fourcc_list() */
 #define DRM_SYSFB_PLANE_NFORMATS(_num_native) \
-	((_num_native) + 1)
+	((_num_native) + 4)
 
 #define DRM_SYSFB_PLANE_FORMAT_MODIFIERS \
 	DRM_FORMAT_MOD_LINEAR, \
