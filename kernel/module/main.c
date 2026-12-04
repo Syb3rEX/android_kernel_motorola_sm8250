@@ -2661,15 +2661,16 @@ static int check_modinfo(struct module *mod, struct load_info *info, int flags)
 	if (flags & MODULE_INIT_IGNORE_VERMAGIC)
 		modmagic = NULL;
 
-	/* This is allowed: modprobe --force will invalidate it. */
-	if (!modmagic) {
-		err = try_to_force_load(mod, "bad vermagic");
-		if (err)
-			return err;
-	} else if (!same_magic(modmagic, vermagic, info->index.vers)) {
-		pr_err("%s: version magic '%s' should be '%s'\n",
-		       info->name, modmagic, vermagic);
-		return -ENOEXEC;
+	/*
+	 * LOCAL(nairo-ml) DEBUG: during bring-up, load modules whose vermagic
+	 * is missing or differs (boot, vendor_dlkm and modules from different
+	 * builds), tainting the kernel instead of refusing them. struct module
+	 * is still checked. Remove after bring-up.
+	 */
+	if (!modmagic || !same_magic(modmagic, vermagic, info->index.vers)) {
+		pr_warn("%s: version magic '%s' should be '%s', loading anyway (bring-up)\n",
+			info->name, modmagic ?: "(none)", vermagic);
+		add_taint_module(mod, TAINT_FORCED_MODULE, LOCKDEP_NOW_UNRELIABLE);
 	}
 
 	err = check_modinfo_livepatch(mod, info);
