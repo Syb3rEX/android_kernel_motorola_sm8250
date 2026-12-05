@@ -843,7 +843,8 @@
 		compatible = "awinic,aw882xx";
 		reg = <0x34>;
 		reset-gpios = <&tlmm 90 GPIO_ACTIVE_LOW>;
-		firmware-name = "qcom/sm7250/motorola/nairo/aw882xx_spk_reg.bin";
+		/* LOCAL(nairo-ml): the stock location on Android (/vendor/firmware) */
+		firmware-name = "aw882xx_spk_reg.bin";
 		sound-name-prefix = "Speaker";
 		#sound-dai-cells = <0>;
 	};
