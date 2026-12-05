@@ -1,12 +1,13 @@
 # SPDX-License-Identifier: GPL-2.0-only
 
 config MOTO_UTAGS
-	tristate "Moto UTAGS driver"
+	bool "Motorola utags"
+	depends on BLOCK && OF && PROC_FS
 	help
 	  Say Y here if you have UTAGS
 	  defined in your system.
 
-	  If unsure, say N.
+	  The tag partitions are looked up by their GPT label among the
+	  block devices, so the driver can only be built in.
 
-	  To compile this driver as a module, choose M here: the
-	  module will be called utags.
+	  If unsure, say N.

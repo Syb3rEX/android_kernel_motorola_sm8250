@@ -36,8 +36,8 @@
 #include <linux/sched.h>
 #include <linux/completion.h>
 #include <linux/workqueue.h>
-#include <linux/version.h>
-#include <linux/blk_types.h>
+#include <linux/blkdev.h>
+#include <linux/device/class.h>
 
 #define MAX_UTAG_SIZE 1024
 #define MAX_UTAG_NAME 32
@@ -115,12 +115,9 @@ struct dir_node {
 };
 
 struct blkdev {
-	const char *name;
-	struct file *filep;
+	const char *name;	/* GPT partition label */
+	struct file *bdev_file;
 	size_t size;
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0) || defined(CONFIG_MMI_UTAG_RW_BIO)
-	struct block_device *bdev;
-#endif
 };
 
 struct ctrl {
@@ -148,113 +145,31 @@ struct ctrl {
 	int store_work_result;
 };
 
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0) || defined(CONFIG_MMI_UTAG_RW_BIO)
-#include <linux/blkdev.h>
-#include <linux/bio.h>
-
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 1, 0)
-#define PDE_DATA(x) pde_data(x)
-#endif
-
-static struct page *addr_to_page(void *addr)
-{
-	if (is_vmalloc_addr(addr))
-		return vmalloc_to_page(addr);
-	else
-		return virt_to_page(addr);
-}
-
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 15, 0)
-#define NR_BIO_MAX_PAGES BIO_MAX_VECS
-#else
-#define NR_BIO_MAX_PAGES BIO_MAX_PAGES
-#endif
-
-static int utags_submit_bio(struct block_device *bdev, void *buf, int pages, int opf)
-{
-	int i, ret;
-	struct bio *bio;
-	int num, left_pages = pages;
-
-	pr_debug("%s: pages %d left_pages %d begin\n", __func__, pages, left_pages);
-	while (left_pages > 0) {
-		num = (left_pages >= NR_BIO_MAX_PAGES) ? NR_BIO_MAX_PAGES : left_pages;
-
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 1, 0)
-		bio = bio_alloc(bdev, num, 0, GFP_KERNEL);
-#else
-		bio = bio_alloc(GFP_KERNEL, num);
-#endif
-		if (!bio)
-			return -ENOMEM;
-
-		bio->bi_iter.bi_sector = (pages - left_pages) * (PAGE_SIZE >> 9);
-		bio->bi_opf = opf;
-#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 1, 0)
-		bio_set_dev(bio, bdev);
-#endif
-
-		for (i = 0; i < num; i++) {
-			if (!bio_add_page(bio, addr_to_page(buf + (pages - left_pages + i) * PAGE_SIZE), PAGE_SIZE, 0)) {
-				bio_put(bio);
-				return -EIO;
-			}
-		}
-
-		ret = submit_bio_wait(bio);
-		if (ret)
-			pr_err("Submit bio err %d,%d,%d", num, opf, ret);
-
-		bio_put(bio);
-		left_pages -= num;
-		pr_debug("%s: pages %d left_pages %d\n", __func__, pages, left_pages);
-	}
-	return ret;
-}
-
-static ssize_t rw_bdev(struct block_device *bdev, void *buf, size_t count, int opf)
-{
-	int ret;
-
-	ret = utags_submit_bio(bdev, buf, 1 << get_order(count), opf);
-	return  ret < 0 ? ret : count;
-}
-
-static ssize_t kernel_read_stub(struct blkdev* cb, void *buf, size_t count)
-{
-	return rw_bdev(cb->bdev, buf, count, REQ_OP_READ);
-}
-#elif LINUX_VERSION_CODE >= KERNEL_VERSION(4, 14, 0)
-static inline ssize_t kernel_read_stub(struct blkdev* cb, void *addr, size_t count)
+/*
+ * The partitions are read and written whole from offset 0 through the
+ * block device's page cache; writes are synced like the O_SYNC file the
+ * driver used to open.
+ */
+static ssize_t kernel_read_stub(struct blkdev *cb, void *buf, size_t count)
 {
 	loff_t pos = 0;
-	return kernel_read(cb->filep, addr, count, &pos);
-}
-#else
-static inline ssize_t kernel_read_stub(struct blkdev* cb, void *addr, size_t count)
-{
-	return kernel_read(cb->filep, 0, addr, count);
-}
-#endif
 
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0) || defined(CONFIG_MMI_UTAG_RW_BIO)
-static ssize_t kernel_write_stub(struct blkdev* cb, void *buf, size_t count)
-{
-	return rw_bdev(cb->bdev, buf, count, REQ_OP_WRITE | REQ_SYNC);
+	return kernel_read(cb->bdev_file, buf, count, &pos);
 }
-#elif LINUX_VERSION_CODE >= KERNEL_VERSION(5, 4, 0)
-static inline ssize_t kernel_write_stub(struct blkdev* cb, void *addr, size_t count)
+
+static ssize_t kernel_write_stub(struct blkdev *cb, void *buf, size_t count)
 {
 	loff_t pos = 0;
-	return kernel_write(cb->filep, addr, count, &pos);
+	ssize_t written;
+	int rc;
+
+	written = kernel_write(cb->bdev_file, buf, count, &pos);
+	if (written < 0)
+		return written;
+
+	rc = vfs_fsync(cb->bdev_file, 0);
+	return rc ? rc : written;
 }
-#else
-static inline ssize_t kernel_write_stub(struct blkdev* cb, void *addr, size_t count)
-{
-	loff_t pos = 0;
-	return vfs_write(cb->filep, addr, count, &pos);
-}
-#endif
 
 static int build_utags_directory(struct ctrl *ctrl);
 static void clear_utags_directory(struct ctrl *ctrl);
@@ -272,7 +187,6 @@ static int add_utag_tail(struct utag *head, char *utag_name, char *utag_type);
 static int lock_open(struct inode *inode, struct file *file);
 static int partition_open(struct inode *inode, struct file *file);
 
-#if KERNEL_VERSION(5, 10, 0) <= LINUX_VERSION_CODE
 static const struct proc_ops utag_fops = {
 	.proc_open = partition_open,
 	.proc_read = seq_read,
@@ -297,33 +211,6 @@ static const struct proc_ops delete_fops = {
 	.proc_read = NULL,
 	.proc_write = delete_utag,
 };
-#else
-static const struct file_operations utag_fops = {
-	.owner = THIS_MODULE,
-	.open = partition_open,
-	.read = seq_read,
-	.llseek = seq_lseek,
-	.release = single_release,
-	.write = write_utag,
-};
-
-static const struct file_operations new_fops = {
-	.read = NULL,
-	.write = new_utag,
-};
-
-static const struct file_operations lock_fops = {
-	.open = lock_open,
-	.read = seq_read,
-	.llseek = seq_lseek,
-	.release = single_release,
-};
-
-static const struct file_operations delete_fops = {
-	.read = NULL,
-	.write = delete_utag,
-};
-#endif
 
 /*
  * check utag name
@@ -371,7 +258,7 @@ static int read_head(struct blkdev *cb, struct utag *htag)
 		return -EIO;
 	}
 
-	strlcpy(htag->name, buf->name, MAX_UTAG_NAME - 1);
+	strscpy(htag->name, buf->name, MAX_UTAG_NAME - 1);
 	if (strncmp(htag->name, UTAG_HEAD, MAX_UTAG_NAME)) {
 		pr_err("[%s] invalid or empty utags partition\n", cb->name);
 		vfree(buf);
@@ -399,7 +286,7 @@ static int init_empty(struct ctrl *ctrl)
 	if (!htag)
 		return -ENOMEM;
 
-	strlcpy(htag->name, UTAG_HEAD, MAX_UTAG_NAME);
+	strscpy(htag->name, UTAG_HEAD, MAX_UTAG_NAME);
 	add_utag_tail(htag, UTAG_TAIL, NULL);
 	ctrl->head = htag;
 	queue_work(ctrl->store_queue, &ctrl->store_work);
@@ -459,63 +346,51 @@ static size_t data_size(struct blkdev *cb)
  *
  * Not thread safe, call from a safe context only
  */
+static int match_partition_label(struct device *dev, const void *label)
+{
+	struct block_device *bdev = dev_to_bdev(dev);
+
+	return bdev_is_partition(bdev) && bdev->bd_meta_info &&
+	       !strcmp((const char *)bdev->bd_meta_info->volname, label);
+}
+
 static int open_utags(struct blkdev *cb)
 {
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0) || defined(CONFIG_MMI_UTAG_RW_BIO)
-	struct block_device *bdev = NULL;
-
-	bdev = blkdev_get_by_path(cb->name, FMODE_READ | FMODE_WRITE, cb);
-
-	if (IS_ERR(bdev)) {
-		pr_err("(%s) failed get block device\n", cb->name);
-		return -EIO;
-	}
-
-	cb->bdev = bdev;
-	cb->size = i_size_read(bdev->bd_inode);
-	cb->filep = NULL;
-	pr_debug("%s: read inode size %lu\n", __func__, cb->size);
-#else
-	struct inode *inode = NULL;
+	struct file *bdev_file;
+	struct device *dev;
+	dev_t devt;
 
 	if (!cb->name)
 		return -EIO;
 
-	if (cb->filep)
+	if (cb->bdev_file)
 		return 0;
 
-	cb->filep = filp_open(cb->name, O_RDWR|O_SYNC, 0600);
-	if (IS_ERR_OR_NULL(cb->filep)) {
-		int rc = PTR_ERR(cb->filep);
-		if (rc == -EROFS) {
-			pr_info("[%s] readonly, open as O_RDONLY\n", cb->name);
-			cb->filep = filp_open(cb->name, O_RDONLY|O_SYNC, 0600);
-			if (IS_ERR_OR_NULL(cb->filep)) {
-				rc = PTR_ERR(cb->filep);
-				pr_err("opening (%s) errno=%d\n", cb->name, rc);
-				cb->filep = NULL;
-				return rc;
-			}
-		} else {
-			pr_err("opening (%s) errno=%d\n", cb->name, rc);
-			cb->filep = NULL;
-			return rc;
-		}
+	dev = class_find_device(&block_class, NULL, cb->name,
+				match_partition_label);
+	if (!dev) {
+		pr_err("(%s) partition not found\n", cb->name);
+		return -ENODEV;
+	}
+	devt = dev->devt;
+	put_device(dev);
+
+	bdev_file = bdev_file_open_by_dev(devt, BLK_OPEN_READ | BLK_OPEN_WRITE,
+					  NULL, NULL);
+	if (PTR_ERR_OR_ZERO(bdev_file) == -EROFS ||
+	    PTR_ERR_OR_ZERO(bdev_file) == -EACCES) {
+		pr_info("[%s] readonly, open as read only\n", cb->name);
+		bdev_file = bdev_file_open_by_dev(devt, BLK_OPEN_READ, NULL, NULL);
+	}
+	if (IS_ERR(bdev_file)) {
+		pr_err("opening (%s) errno=%ld\n", cb->name, PTR_ERR(bdev_file));
+		return PTR_ERR(bdev_file);
 	}
 
-	if (cb->filep->f_path.dentry)
-		inode = cb->filep->f_path.dentry->d_inode;
-	if (!inode || !S_ISBLK(inode->i_mode)) {
-		pr_err("(%s) not a block device\n", cb->name);
-		filp_close(cb->filep, NULL);
-		cb->filep = NULL;
-		return -EIO;
-	}
-
-	cb->size = i_size_read(inode->i_bdev->bd_inode);
-#endif
-	pr_debug("[%s] (pid %i) open (%s) success\n",
-		current->comm, current->pid, cb->name);
+	cb->bdev_file = bdev_file;
+	cb->size = bdev_nr_bytes(file_bdev(bdev_file));
+	pr_debug("[%s] (pid %i) open (%s) success, %zu bytes\n",
+		current->comm, current->pid, cb->name, cb->size);
 	return 0;
 }
 
@@ -683,7 +558,7 @@ static int add_utag_tail(struct utag *head, char *utag_name, char *utag_type)
 	if (!new)
 		return -ENOMEM;
 
-	strlcpy(new->name, utag, MAX_UTAG_NAME);
+	strscpy(new->name, utag, MAX_UTAG_NAME);
 	new->size = new->flags = new->util = 0;
 
 	if (!tail->prev) { /* tail is in fact the head */
@@ -730,11 +605,7 @@ static struct utag *find_first_utag(const struct utag *head, const char *name)
 
 static int proc_utag_file(char *utag_name, char *utag_type,
 	  enum utag_output mode, struct dir_node *dnode,
-#if KERNEL_VERSION(5, 10, 0) <= LINUX_VERSION_CODE
 	  const struct proc_ops *fops)
-#else
-	  const struct file_operations *fops)
-#endif
 {
 	struct proc_node *node;
 	struct ctrl *ctrl = dnode->ctrl;
@@ -745,10 +616,10 @@ static int proc_utag_file(char *utag_name, char *utag_type,
 	node = kzalloc(sizeof(struct proc_node), GFP_KERNEL);
 	if (node) {
 		list_add_tail(&node->entry, &ctrl->node_list);
-		strlcpy(node->file_name, files[mode], MAX_UTAG_NAME);
-		strlcpy(node->name, utag_name, MAX_UTAG_NAME);
+		strscpy(node->file_name, files[mode], MAX_UTAG_NAME);
+		strscpy(node->name, utag_name, MAX_UTAG_NAME);
 		if (utag_type)
-			strlcpy(node->type, utag_type, MAX_UTAG_NAME);
+			strscpy(node->type, utag_type, MAX_UTAG_NAME);
 		else
 			node->type[0] = 0;
 		node->mode = mode;
@@ -840,8 +711,8 @@ static struct proc_dir_entry *proc_utag_dir(struct ctrl *ctrl,
 	dnode->ctrl = ctrl;
 	dnode->dir = dir;
 	list_add_tail(&dnode->entry, &ctrl->dir_list);
-	strlcpy(dnode->name, tname, MAX_UTAG_NAME);
-	strlcpy(dnode->path, path, MAX_UTAG_NAME);
+	strscpy(dnode->name, tname, MAX_UTAG_NAME);
+	strscpy(dnode->path, path, MAX_UTAG_NAME);
 
 	if (!populate)
 		return dir;
@@ -878,8 +749,8 @@ static struct utag *thaw_tags(size_t block_size, void *buf)
 				return NULL;
 		}
 
-		strlcpy(cur->name, frozen->name, MAX_UTAG_NAME - 1);
-		strlcpy(cur->name_only, frozen->name, MAX_UTAG_NAME-1);
+		strscpy(cur->name, frozen->name, MAX_UTAG_NAME - 1);
+		strscpy(cur->name_only, frozen->name, MAX_UTAG_NAME-1);
 		sep = strnchr(cur->name_only, MAX_UTAG_NAME, ':');
 		if (sep)
 			*sep = 0;
@@ -1108,7 +979,7 @@ static struct utag *load_utags(struct blkdev *cb)
  * Wrapper to call load_utags as a work function
  *
  */
-void load_work_func(struct work_struct *work)
+static void load_work_func(struct work_struct *work)
 {
 	struct ctrl *ctrl = container_of(work, struct ctrl, load_work);
 
@@ -1172,7 +1043,7 @@ static int check_utag_range(char *tag, struct utag *head, char *data,
 	size_t len, data_len;
 
 	/* copy utag name and append .range */
-	strlcpy(rtag, tag, MAX_UTAG_NAME);
+	strscpy(rtag, tag, MAX_UTAG_NAME);
 	tok = strnchr(rtag, MAX_UTAG_NAME, ':');
 	if (tok)
 		*tok = 0;
@@ -1273,17 +1144,12 @@ static int replace_first_utag(struct utag *head, char *name,
 
 static int store_utags(struct ctrl *ctrl, struct utag *tags)
 {
-	size_t written;
+	ssize_t written;
 	size_t tags_size;
 	char *datap = NULL;
 	int rc = 0;
 	struct blkdev *cb = &ctrl->main;
 
-#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 15, 0)
-	mm_segment_t fs;
-	fs = get_fs();
-	set_fs(KERNEL_DS);
-#endif
 
 	pr_debug("[%s] utags partition blk_sz=%zu\n", ctrl->dir_name, cb->size);
 
@@ -1299,8 +1165,8 @@ static int store_utags(struct ctrl *ctrl, struct utag *tags)
 	}
 
 	written = kernel_write_stub(cb, datap, tags_size);
-	if (written < tags_size) {
-		pr_err("failed to write file (%s), rc=%zu\n",
+	if (written < (ssize_t)tags_size) {
+		pr_err("failed to write file (%s), rc=%zd\n",
 			cb->name, written);
 		rc = -EIO;
 	}
@@ -1314,8 +1180,8 @@ static int store_utags(struct ctrl *ctrl, struct utag *tags)
 		}
 
 		written = kernel_write_stub(cb, datap, tags_size);
-		if (written < tags_size) {
-			pr_err("failed to write file (%s), rc=%zu\n",
+		if (written < (ssize_t)tags_size) {
+			pr_err("failed to write file (%s), rc=%zd\n",
 				cb->name, written);
 			rc = -EIO;
 		}
@@ -1324,9 +1190,6 @@ static int store_utags(struct ctrl *ctrl, struct utag *tags)
 err_free:
 	vfree(datap);
 out:
-#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 15, 0)
-	set_fs(fs);
-#endif
 	return rc;
 }
 
@@ -1334,7 +1197,7 @@ out:
  * Wrappers to call store_utags as a work function
  *
  */
-void store_work_func(struct work_struct *work)
+static void store_work_func(struct work_struct *work)
 {
 	int rc;
 	struct ctrl *ctrl = container_of(work, struct ctrl, store_work);
@@ -1411,7 +1274,7 @@ static ssize_t write_utag(struct file *file, const char __user *buffer,
 	char *payload, utag[MAX_UTAG_NAME];
 	struct utag *tags = NULL;
 	struct inode *inode = file_inode(file);
-	struct proc_node *proc = PDE_DATA(inode);
+	struct proc_node *proc = pde_data(inode);
 	struct ctrl *ctrl = proc->ctrl;
 	size_t lco, length = count;
 
@@ -1526,7 +1389,7 @@ static ssize_t delete_utag(struct file *file, const char __user *buffer,
 	char *pattern, expendable[MAX_UTAG_NAME];
 	struct utag *tags, *cur, *next;
 	struct inode *inode = file_inode(file);
-	struct ctrl *ctrl = PDE_DATA(inode);
+	struct ctrl *ctrl = pde_data(inode);
 
 	if ((MAX_UTAG_NAME < count) || (0 == count)) {
 		pr_err("invalid utag name %zu\n", count);
@@ -1676,7 +1539,7 @@ static ssize_t new_utag(struct file *file, const char __user *buffer,
 	   size_t count, loff_t *pos)
 {
 	struct inode *inode = file_inode(file);
-	struct ctrl *ctrl = PDE_DATA(inode);
+	struct ctrl *ctrl = pde_data(inode);
 	struct utag *tags, *cur;
 	struct proc_dir_entry *parent = NULL;
 	char tree[UTAG_DEPTH][MAX_UTAG_NAME];
@@ -1816,7 +1679,7 @@ static ssize_t reload_write(struct file *file, const char __user *buffer,
 	   size_t count, loff_t *pos)
 {
 	struct inode *inode = file_inode(file);
-	struct ctrl *ctrl = PDE_DATA(inode);
+	struct ctrl *ctrl = pde_data(inode);
 
 
 	/* only single character input plus new line */
@@ -1854,20 +1717,19 @@ static ssize_t reload_write(struct file *file, const char __user *buffer,
 
 static int lock_open(struct inode *inode, struct file *file)
 {
-	return single_open(file, lock_show, PDE_DATA(inode));
+	return single_open(file, lock_show, pde_data(inode));
 }
 
 static int reload_open(struct inode *inode, struct file *file)
 {
-	return single_open(file, reload_show, PDE_DATA(inode));
+	return single_open(file, reload_show, pde_data(inode));
 }
 
 static int partition_open(struct inode *inode, struct file *file)
 {
-	return single_open(file, read_utag, PDE_DATA(inode));
+	return single_open(file, read_utag, pde_data(inode));
 }
 
-#if KERNEL_VERSION(5, 10, 0) <= LINUX_VERSION_CODE
 static const struct proc_ops reload_fops = {
 	.proc_open = reload_open,
 	.proc_read = seq_read,
@@ -1875,16 +1737,6 @@ static const struct proc_ops reload_fops = {
 	.proc_release = single_release,
 	.proc_write = reload_write,
 };
-#else
-static const struct file_operations reload_fops = {
-	.owner = THIS_MODULE,
-	.open = reload_open,
-	.read = seq_read,
-	.llseek = seq_lseek,
-	.release = single_release,
-	.write = reload_write,
-};
-#endif
 
 static int build_utags_directory(struct ctrl *ctrl)
 {
@@ -1953,119 +1805,16 @@ stop_building_utags:
 	return rc;
 }
 
-#ifdef CONFIG_OF
-static char *bootargs_str;
-
-static int utag_get_bootarg(char *key, char **value, char *prop, char *spl_flag)
+/*
+ * mmi,main-utags and mmi,backup-utags name the partitions, either by their
+ * GPT label or, as in Motorola's device trees, by a by-name path whose last
+ * component is the label.
+ */
+static const char *utags_partition_label(struct device *dev, const char *path)
 {
-	const char *bootargs_ptr = NULL;
-	char *idx = NULL;
-	char *kvpair = NULL;
-	int err = 1;
-	struct device_node *n = of_find_node_by_path("/chosen");
-	size_t bootargs_ptr_len = 0;
+	const char *label = strrchr(path, '/');
 
-	if (n == NULL)
-		goto err;
-
-	if (of_property_read_string(n, prop, &bootargs_ptr) != 0)
-		goto err_putnode;
-
-	bootargs_ptr_len = strlen(bootargs_ptr);
-	if (!bootargs_str) {
-		/* Following operations need a non-const version of bootargs */
-		bootargs_str = kzalloc(bootargs_ptr_len + 1, GFP_KERNEL);
-		if (!bootargs_str)
-			goto err_putnode;
-	}
-	strlcpy(bootargs_str, bootargs_ptr, bootargs_ptr_len + 1);
-
-	idx = strnstr(bootargs_str, key, strlen(bootargs_str));
-	if (idx) {
-		kvpair = strsep(&idx, " ");
-		if (kvpair)
-			if (strsep(&kvpair, "=")) {
-				*value = strsep(&kvpair, spl_flag);
-				if (*value)
-					err = 0;
-			}
-	}
-
-err_putnode:
-	of_node_put(n);
-err:
-	return err;
-}
-
-#ifdef CONFIG_BOOT_CONFIG
-static char bootdevice_name[256];
-static int utags_get_bootdevice_from_bootconfig(char **bootconfig_val)
-{
-	static char bootdevice_init = 0;
-	int rc = 0;
-
-	if (bootdevice_init) {
-		*bootconfig_val = bootdevice_name;
-		return 0;
-	}
-
-	rc = utag_get_bootarg("androidboot.bootdevice=", bootconfig_val, "mmi,bootconfig", "\n");
-	if (!rc && *bootconfig_val) {
-		strncpy(bootdevice_name, *bootconfig_val, strlen(*bootconfig_val));
-		bootdevice_init = 1;
-	}
-	return rc;
-}
-#endif
-
-#define PLATFORM_PATH "/dev/block/platform/soc/"
-
-static void utags_bootdevice_expand(const char **name_ptr, const char *name)
-{
-	int rc = -1;
-	size_t max_len = strlen(name);
-	char *bootdevice = NULL;
-	char *replace, *suffix, *expanded;
-
-	if (name == NULL)
-		return;
-#ifndef CONFIG_BOOT_CONFIG
-	rc = utag_get_bootarg("androidboot.bootdevice=", &bootdevice, "bootargs", " ");
-	if (rc || !bootdevice)
-		goto need_no_expansion;
-#else
-	rc = utags_get_bootdevice_from_bootconfig(&bootdevice);
-
-	if (rc || !bootdevice) {
-		rc = utag_get_bootarg("androidboot.bootdevice=", &bootdevice, "bootargs", " ");
-		if (rc || !bootdevice)
-			goto need_no_expansion;
-	}
-#endif
-
-	replace = strnstr(name, "bootdevice", max_len);
-	suffix = strnstr(name, "by-name", max_len);
-	if (!replace || !suffix)
-		goto need_no_expansion;
-
-	max_len = strlen(PLATFORM_PATH) + strlen(bootdevice) + strlen(suffix);
-	max_len += 2;	/* account on '/' and null termination */
-
-	expanded = kzalloc(max_len, GFP_KERNEL);
-	if (!expanded) {
-		pr_err("cannot expand bootdevice\n");
-		goto need_no_expansion;
-	}
-
-	snprintf(expanded, max_len,
-			PLATFORM_PATH "%s/%s", bootdevice, suffix);
-	pr_info("path expanded to: %s(%zu)\n", expanded, max_len);
-	*name_ptr = (const char *)expanded;
-
-	return;
-
-need_no_expansion:
-	*name_ptr = kstrdup(name, GFP_KERNEL);
+	return devm_kstrdup(dev, label ? label + 1 : path, GFP_KERNEL);
 }
 
 static int utags_dt_init(struct platform_device *pdev)
@@ -2081,12 +1830,15 @@ static int utags_dt_init(struct platform_device *pdev)
 		pr_err("storage path not provided\n");
 		return -EIO;
 	}
-	utags_bootdevice_expand(&ctrl->main.name, path_ptr);
+	ctrl->main.name = utags_partition_label(&pdev->dev, path_ptr);
+	if (!ctrl->main.name)
+		return -ENOMEM;
 
 	rc = of_property_read_string(node, "mmi,backup-utags", &path_ptr);
 	if (rc)
 		pr_info("backup storage path not provided\n");
-	utags_bootdevice_expand(&ctrl->backup.name, path_ptr);
+	else
+		ctrl->backup.name = utags_partition_label(&pdev->dev, path_ptr);
 
 	ctrl->dir_name = DEFAULT_ROOT;
 	rc = of_property_read_string(node, "mmi,dir-name", &ctrl->dir_name);
@@ -2095,9 +1847,6 @@ static int utags_dt_init(struct platform_device *pdev)
 
 	return 0;
 }
-#else
-static int utags_dt_init(struct platform_device *pdev) { return -EINVAL; }
-#endif
 
 static void clear_utags_directory(struct ctrl *ctrl)
 {
@@ -2204,7 +1953,7 @@ static int utags_probe(struct platform_device *pdev)
 	return 0;
 }
 
-static int utags_remove(struct platform_device *pdev)
+static void utags_remove(struct platform_device *pdev)
 {
 	struct ctrl *ctrl = dev_get_drvdata(&pdev->dev);
 
@@ -2212,61 +1961,28 @@ static int utags_remove(struct platform_device *pdev)
 	remove_proc_subtree(ctrl->dir_name, NULL);
 	destroy_workqueue(ctrl->load_queue);
 	destroy_workqueue(ctrl->store_queue);
-	if (ctrl->main.filep)
-		filp_close(ctrl->main.filep, NULL);
-	if (ctrl->backup.filep)
-		filp_close(ctrl->backup.filep, NULL);
-
-	if (ctrl->main.name)
-		kfree(ctrl->main.name);
-	if (ctrl->backup.name)
-		kfree(ctrl->backup.name);
-
-	if (bootargs_str) {
-		kfree(bootargs_str);
-		bootargs_str = NULL;
-	}
-
-	devm_kfree(&pdev->dev, ctrl);
-	dev_set_drvdata(&pdev->dev, NULL);
-	return 0;
+	if (ctrl->main.bdev_file)
+		fput(ctrl->main.bdev_file);
+	if (ctrl->backup.bdev_file)
+		fput(ctrl->backup.bdev_file);
 }
 
-#ifdef CONFIG_OF
-static struct of_device_id utags_match_table[] = {
-	{	.compatible = "mmi,utags",
-	},
+static const struct of_device_id utags_match_table[] = {
+	{ .compatible = "mmi,utags" },
 	{}
 };
-#endif
+MODULE_DEVICE_TABLE(of, utags_match_table);
 
 static struct platform_driver utags_driver = {
 	.probe = utags_probe,
 	.remove = utags_remove,
 	.driver = {
 		.name = DRVNAME,
-		.bus = &platform_bus_type,
-		.owner	= THIS_MODULE,
-		.of_match_table = of_match_ptr(utags_match_table),
+		.of_match_table = utags_match_table,
 	},
 };
-
-static int __init utags_init(void)
-{
-	return platform_driver_register(&utags_driver);
-}
-
-static void __exit utags_exit(void)
-{
-	platform_driver_unregister(&utags_driver);
-}
-
-late_initcall(utags_init);
-module_exit(utags_exit);
+builtin_platform_driver(utags_driver);
 
 MODULE_LICENSE("GPL");
-#if KERNEL_VERSION(5, 4, 0) <= LINUX_VERSION_CODE
-MODULE_IMPORT_NS(VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver);
-#endif
 MODULE_AUTHOR("Motorola Mobility LLC");
 MODULE_DESCRIPTION("Configuration module");
