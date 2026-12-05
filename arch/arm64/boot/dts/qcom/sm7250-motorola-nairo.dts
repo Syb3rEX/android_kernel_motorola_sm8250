@@ -39,6 +39,10 @@
 	qcom,msm-id = <QCOM_ID_SM7250 0x10000>, <440 0x10000>;
 	qcom,board-id = <0 0>;
 
+	aliases {
+		serial1 = &uart5;
+	};
+
 	/* WCD9380 codec: earpiece, headset jack and the analog microphones */
 	wcd938x: audio-codec {
 		compatible = "qcom,wcd9380-codec";
@@ -676,6 +680,29 @@
 	};
 };
 
+&qup_uart5_default {
+	/* As downstream; RTS low and TX high while the WCN3990 is off */
+	cts-pins {
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	rts-pins {
+		drive-strength = <2>;
+		bias-pull-down;
+	};
+
+	tx-pins {
+		drive-strength = <2>;
+		bias-pull-up;
+	};
+
+	rx-pins {
+		drive-strength = <2>;
+		bias-disable;
+	};
+};
+
 &remoteproc_adsp {
 	/*
 	 * Downstream's adsp-loader picks the image from the adsp_variant fuse;
@@ -943,6 +970,19 @@
 
 &txmacro {
 	status = "okay";
+};
+
+&uart5 {
+	status = "okay";
+
+	bluetooth {
+		compatible = "qcom,wcn3991-bt";
+		vddio-supply = <&vreg_s4a_1p8>;
+		vddxo-supply = <&vreg_l14a_1p88>;
+		vddrf-supply = <&vreg_l2c_1p3>;
+		vddch0-supply = <&vreg_l10c_3p3>;
+		max-speed = <3200000>;
+	};
 };
 
 &ufs_mem_hc {
