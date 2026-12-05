@@ -389,7 +389,8 @@ static int ashmem_mmap(struct file *file, struct vm_area_struct *vma)
 		ret = -EPERM;
 		goto out;
 	}
-	vm_flags_clear(vma, calc_vm_may_flags(~asma->prot_mask));
+	/* LOCAL: VM_MAYWRITE is left to do_mmap(), see set_prot_mask() */
+	vm_flags_clear(vma, calc_vm_may_flags(~asma->prot_mask) & ~VM_MAYWRITE);
 
 	if (!asma->file) {
 		char *name = ASHMEM_NAME_DEF;
@@ -428,7 +429,8 @@ static int ashmem_mmap(struct file *file, struct vm_area_struct *vma)
 	 * XXX - Reworked to use shmem_zero_setup() instead of
 	 * shmem_set_file while we're in staging. -jstultz
 	 */
-	if (vma->vm_flags & VM_SHARED) {
+	/* read-only MAP_SHARED mappings of a read-only file lack VM_SHARED */
+	if (vma->vm_flags & VM_MAYSHARE) {
 		ret = shmem_zero_setup(vma);
 		if (ret) {
 			fput(asma->file);
@@ -535,7 +537,8 @@ static int __init ashmem_init_shrinker(void)
 	return 0;
 }
 
-static int set_prot_mask(struct ashmem_area *asma, unsigned long prot)
+static int set_prot_mask(struct file *file, struct ashmem_area *asma,
+			 unsigned long prot)
 {
 	int ret = 0;
 
@@ -552,6 +555,19 @@ static int set_prot_mask(struct ashmem_area *asma, unsigned long prot)
 		prot |= PROT_EXEC;
 
 	asma->prot_mask = prot;
+
+	/*
+	 * LOCAL: mm no longer lets the mmap hook of an mm-managed mapping
+	 * clear VM_MAYWRITE. Without PROT_WRITE the area behaves like a
+	 * read-only file instead: do_mmap() then refuses writable shared
+	 * mappings and clears VM_MAYWRITE itself. The mask can only shrink,
+	 * so this is final; keep put_file_access() balanced on release.
+	 */
+	if (!(prot & PROT_WRITE) && (file->f_mode & FMODE_WRITE)) {
+		if (file->f_mode & FMODE_READ)
+			i_readcount_inc(file_inode(file));
+		file->f_mode &= ~FMODE_WRITE;
+	}
 
 out:
 	mutex_unlock(&ashmem_mutex);
@@ -854,7 +870,7 @@ static long ashmem_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 		ret = asma->size;
 		break;
 	case ASHMEM_SET_PROT_MASK:
-		ret = set_prot_mask(asma, arg);
+		ret = set_prot_mask(file, asma, arg);
 		break;
 	case ASHMEM_GET_PROT_MASK:
 		ret = asma->prot_mask;
