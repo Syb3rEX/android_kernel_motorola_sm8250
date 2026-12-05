@@ -1543,6 +1543,14 @@
 			power-domains = <&rpmhpd RPMHPD_CX>;
 			power-domain-names = "cx";
 
+			/*
+			 * The hypervisor turns the CDSP clocks on while it
+			 * authenticates the image; one of them only runs with
+			 * the compute NoC path to the CDSP voted (downstream
+			 * "pil-cdsp": MSM_BUS_MASTER_NPU -> SLAVE_CDSP_GEM_NOC).
+			 */
+			interconnects = <&compute_noc MASTER_NPU 0 &compute_noc SLAVE_CDSP_GEM_NOC 0>;
+
 			memory-region = <&cdsp_mem>;
 
 			qcom,qmp = <&aoss_qmp>;
