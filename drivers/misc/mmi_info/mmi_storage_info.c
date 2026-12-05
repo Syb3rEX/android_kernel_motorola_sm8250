@@ -16,10 +16,9 @@
 #include <linux/of.h>
 #include <linux/of_platform.h>
 #include <linux/slab.h>
-#include <linux/mmi_annotate.h>
 #include "mmi_info.h"
 
-struct mmi_storage_info *info;
+static struct mmi_storage_info *info;
 
 SYSFS_SIMPLE_SHOW(fw, info->firmware_version, "%s", 32)
 SYSFS_SIMPLE_SHOW(model, info->product_name, "%s", 32)
@@ -71,19 +70,19 @@ int mmi_storage_info_init(void)
 
 	for_each_property_of_node(n, p) {
 		if (!strcmp(p->name, "type") && p->value)
-			strlcpy(info->type, (char *)p->value,
+			strscpy(info->type, (char *)p->value,
 				sizeof(info->type));
 		if (!strcmp(p->name, "size") && p->value)
-			strlcpy(info->size, (char *)p->value,
+			strscpy(info->size, (char *)p->value,
 				sizeof(info->size));
 		if (!strcmp(p->name, "manufacturer") && p->value)
-			strlcpy(info->card_manufacturer, (char *)p->value,
+			strscpy(info->card_manufacturer, (char *)p->value,
 				sizeof(info->card_manufacturer));
 		if (!strcmp(p->name, "product") && p->value)
-			strlcpy(info->product_name, (char *)p->value,
+			strscpy(info->product_name, (char *)p->value,
 				sizeof(info->product_name));
 		if (!strcmp(p->name, "firmware") && p->value)
-			strlcpy(info->firmware_version, (char *)p->value,
+			strscpy(info->firmware_version, (char *)p->value,
 				sizeof(info->firmware_version));
 	}
 
@@ -96,13 +95,6 @@ int mmi_storage_info_init(void)
 		info->product_name,
 		info->firmware_version);
 
-	mmi_annotate_persist(
-		"%s: %s %s %s FV=%s\n",
-		info->type,
-		info->size,
-		info->card_manufacturer,
-		info->product_name,
-		info->firmware_version);
 
 	/* Export to sysfs*/
 	st_info_properties_kobj = kobject_create_and_add("storage", NULL);
@@ -125,7 +117,5 @@ void mmi_storage_info_exit(void)
 	kfree(info);
 	info = NULL;
 
-	sysfs_remove_group(st_info_properties_kobj,
-			&st_info_properties_attr_group);
-	kobject_del(st_info_properties_kobj);
+	kobject_put(st_info_properties_kobj);
 }

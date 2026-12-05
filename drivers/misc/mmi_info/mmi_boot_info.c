@@ -26,16 +26,9 @@
 #include <linux/string.h>
 #include <linux/ctype.h>
 #include <linux/of.h>
-#include <asm/setup.h>
 #include <linux/seq_file.h>
-#include <linux/version.h>
-#include <soc/qcom/mmi_boot_info.h>
-#include <linux/mmi_annotate.h>
 #include "mmi_info.h"
 
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 1, 0)
-#define PDE_DATA(x) pde_data(x)
-#endif
 /*
  * EMIT_BOOTINFO and EMIT_BOOTINFO_STR are used to emit the bootinfo
  * information for data provided via DEVICE TREE.
@@ -69,9 +62,8 @@
 /*-------------------------------------------------------------------------*/
 
 #define BOOTREASON_MAX_LEN 64
-#define BOOTMODE_MAX_LEN 64
 static char bootreason[BOOTREASON_MAX_LEN];
-static char bootmode[BOOTMODE_MAX_LEN];
+
 
 
 static void mmi_bootarg_setup(void)
@@ -79,10 +71,7 @@ static void mmi_bootarg_setup(void)
 	char *s;
 
 	if (mmi_get_bootarg("androidboot.bootreason=", &s) == 0)
-		strlcpy(bootreason, s, BOOTREASON_MAX_LEN);
-
-	if (mmi_get_bootarg("androidboot.mode=", &s) == 0)
-		strlcpy(bootmode, s, BOOTMODE_MAX_LEN);
+		strscpy(bootreason, s, BOOTREASON_MAX_LEN);
 }
 
 /*
@@ -92,11 +81,10 @@ static void mmi_bootarg_setup(void)
  * Exported symbols:
  * bi_powerup_reason()             -- returns the powerup reason
  */
-u32 bi_powerup_reason(void)
+static u32 bi_powerup_reason(void)
 {
 	return mmi_chosen_data.powerup_reason;
 }
-EXPORT_SYMBOL(bi_powerup_reason);
 
 #define EMIT_POWERUPREASON() \
 	    EMIT_BOOTINFO("POWERUPREASON", "0x%08x", powerup_reason)
@@ -110,11 +98,10 @@ EXPORT_SYMBOL(bi_powerup_reason);
  * Exported symbols:
  * bi_mbm_version()                -- returns the MBM version
  */
-u32 bi_mbm_version(void)
+static u32 bi_mbm_version(void)
 {
 	return mmi_chosen_data.mbmversion;
 }
-EXPORT_SYMBOL(bi_mbm_version);
 
 #define EMIT_MBM_VERSION() \
 	    EMIT_BOOTINFO("MBM_VERSION", "0x%08x", mbm_version)
@@ -126,11 +113,10 @@ EXPORT_SYMBOL(bi_mbm_version);
  * Exported symbols:
  * bi_boot_seq()                -- returns the boot seq
  */
-u32 bi_boot_seq(void)
+static u32 bi_boot_seq(void)
 {
 	return mmi_chosen_data.boot_seq;
 }
-EXPORT_SYMBOL(bi_boot_seq);
 
 #define EMIT_BOOT_SEQ() \
 	    EMIT_BOOTINFO("BOOT_SEQ", "%d", boot_seq)
@@ -161,7 +147,7 @@ static void convert_to_upper(char *str)
 	}
 }
 
-void bi_add_bl_build_sig(char *bld_sig)
+static void bi_add_bl_build_sig(char *bld_sig)
 {
 	int pos;
 	char *value;
@@ -177,11 +163,11 @@ void bi_add_bl_build_sig(char *bld_sig)
 	pos = value - bld_sig;
 
 	ptr = bl_build_sigs[bl_build_sig_count].item;
-	strlcpy(ptr, bld_sig, pos+1);
+	strscpy(ptr, bld_sig, pos+1);
 	convert_to_upper(ptr);
 
 	ptr = bl_build_sigs[bl_build_sig_count].value;
-	strlcpy(ptr, value+1, MAX_BLD_SIG_VALUE);
+	strscpy(ptr, value+1, MAX_BLD_SIG_VALUE);
 
 	bl_build_sig_count++;
 }
@@ -220,11 +206,10 @@ static void of_blsig(void)
  * boot info elements
  */
 
-u32 bi_hwrev(void)
+static u32 bi_hwrev(void)
 {
 	return mmi_chosen_data.system_rev;
 }
-EXPORT_SYMBOL(bi_hwrev);
 
 #define EMIT_HWREV() \
 		EMIT_BOOTINFO("HW_REV", "0x%04x", hwrev)
@@ -243,27 +228,20 @@ static u64 bi_serial(void)
 #define EMIT_SERIAL() \
 		EMIT_BOOTINFO("SERIAL", "0x%llx", serial)
 
-const char *bi_chipid(void)
+static const char *bi_chipid(void)
 {
 	return mmi_chosen_data.chipid;
 }
-EXPORT_SYMBOL(bi_chipid);
 
 #define EMIT_CHIPID() \
 		EMIT_BOOTINFO("CHIPID", "%s", chipid)
 
-const char *bi_bootreason(void)
+static const char *bi_bootreason(void)
 {
 	return bootreason;
 }
-EXPORT_SYMBOL(bi_bootreason);
 
 
-const char *bi_bootmode(void)
-{
-	return bootmode;
-}
-EXPORT_SYMBOL(bi_bootmode);
 
 /* get_bootinfo fills in the /proc/bootinfo information.
  * We currently only have the powerup reason, mbm_version, serial
@@ -288,29 +266,18 @@ static struct proc_dir_entry *proc_bootinfo;
 
 static int bootinfo_proc_open(struct inode *inode, struct file *file)
 {
-	return single_open(file, get_bootinfo, PDE_DATA(inode));
+	return single_open(file, get_bootinfo, pde_data(inode));
 }
 
-#if KERNEL_VERSION(5, 10, 0) <= LINUX_VERSION_CODE
 static const struct proc_ops bootinfo_proc_fops = {
 	.proc_open           = bootinfo_proc_open,
 	.proc_read           = seq_read,
 	.proc_lseek         = seq_lseek,
 	.proc_release        = single_release,
 };
-#else
-static const struct file_operations bootinfo_proc_fops = {
-	.open           = bootinfo_proc_open,
-	.read           = seq_read,
-	.llseek         = seq_lseek,
-	.release        = single_release,
-};
-#endif
 
 int mmi_boot_info_init(void)
 {
-	int i;
-
 	of_blsig();
 	mmi_bootarg_setup();
 
@@ -318,23 +285,10 @@ int mmi_boot_info_init(void)
 	proc_bootinfo = proc_create("bootinfo",
 		0444, NULL, &bootinfo_proc_fops);
 
-	/* Add to dont panic dump */
-	for (i = 0; i < bl_build_sig_count; i++) {
-		bl_build_sigs[i].item[MAX_BLD_SIG_ITEM - 1] = 0;
-		bl_build_sigs[i].value[MAX_BLD_SIG_VALUE - 1] = 0;
-		mmi_annotate_persist(bl_build_sigs[i].item);
-		mmi_annotate_persist("=");
-		mmi_annotate_persist(bl_build_sigs[i].value);
-		mmi_annotate_persist("\n");
-	}
-	mmi_annotate_persist("MBM_VERSION: 0x%08x\n", bi_mbm_version());
-	mmi_annotate_persist("SERIAL: 0x%llx\n", bi_serial());
-	mmi_annotate_persist("HW_REV: 0x%04x\n", bi_hwrev());
-	mmi_annotate_persist("BOOT_SEQ: %d\n", bi_boot_seq());
-	mmi_annotate_persist("CHIPID: %s\n", bi_chipid());
-	mmi_annotate("POWERUPREASON: 0x%08x\n", bi_powerup_reason());
-	mmi_annotate("Last boot reason: %s\n\n", bi_bootreason());
-
+	pr_info("MBM_VERSION: 0x%08x SERIAL: 0x%llx HW_REV: 0x%04x CHIPID: %s\n",
+		bi_mbm_version(), bi_serial(), bi_hwrev(), bi_chipid());
+	pr_info("POWERUPREASON: 0x%08x Last boot reason: %s\n",
+		bi_powerup_reason(), bi_bootreason());
 	pr_info("BOOT_SEQ: %d\n", bi_boot_seq());
 	return 0;
 }

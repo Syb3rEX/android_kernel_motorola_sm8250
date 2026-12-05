@@ -13,23 +13,16 @@
  */
 
 #include <linux/module.h>
-#include <linux/version.h>
 #include <linux/seq_file.h>
-#include <asm/setup.h>
 #include <linux/slab.h>
 #include <linux/proc_fs.h>
-#include <asm/system_misc.h>
 #include "mmi_info.h"
 
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(4,14,0)
 #include <linux/soc/qcom/smem.h>
 /* Match to
  * vendor/qcom/nonhlos/boot_images/QcomPkg/SDMPkg/Include/smem_type.h
  */
 #define SMEM_ID_VENDOR0 134
-#else
-#include <soc/qcom/smem.h>
-#endif
 
 #define SMEM_KERNEL_RESERVE SMEM_ID_VENDOR0
 
@@ -49,20 +42,20 @@ static void mmi_bootarg_setup(void)
 	if (mmi_get_bootarg("androidboot.radio=", &s) == 0) {
 		if (kstrtouint(s, 16, &androidboot_radio) < 0)
 			androidboot_radio = 0;
-		strlcpy(androidboot_radio_str, s, RADIO_MAX_LEN);
+		strscpy(androidboot_radio_str, s, RADIO_MAX_LEN);
 	}
 
 	if (mmi_get_bootarg("androidboot.device=", &s) == 0)
-		strlcpy(androidboot_device, s, ANDROIDBOOT_DEVICE_MAX_LEN);
+		strscpy(androidboot_device, s, ANDROIDBOOT_DEVICE_MAX_LEN);
 
 	if (mmi_get_bootarg("androidboot.baseband=", &s) == 0)
-		strlcpy(baseband, s, BASEBAND_MAX_LEN);
+		strscpy(baseband, s, BASEBAND_MAX_LEN);
 
 	if (mmi_get_bootarg("androidboot.carrier=", &s) == 0)
-		strlcpy(carrier, s, CARRIER_MAX_LEN);
+		strscpy(carrier, s, CARRIER_MAX_LEN);
 
 	if (mmi_get_bootarg("androidboot.serialno=", &s) == 0)
-		strlcpy(serialno, s, SERIALNO_MAX_LEN);
+		strscpy(serialno, s, SERIALNO_MAX_LEN);
 }
 
 static int unitinfo_seq_show(struct seq_file *f, void *ptr)
@@ -89,9 +82,7 @@ static int mmi_unit_smem_setup(void)
 {
 	int ret = 0;
 	struct mmi_unit_info *mui_copy;
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(4,14,0)
 	ssize_t mui_size;
-#endif
 
 	#define SMEM_KERNEL_RESERVE_SIZE 1024
 	mui_copy = kzalloc(SMEM_KERNEL_RESERVE_SIZE, GFP_KERNEL);
@@ -106,13 +97,13 @@ static int mmi_unit_smem_setup(void)
 	mui_copy->system_rev = mmi_chosen_data.system_rev;
 	mui_copy->system_serial_low = mmi_chosen_data.system_serial_low;
 	mui_copy->system_serial_high = mmi_chosen_data.system_serial_high;
-	strlcpy(mui_copy->machine, "", MACHINE_MAX_LEN);
-	strlcpy(mui_copy->barcode, serialno, BARCODE_MAX_LEN);
-	strlcpy(mui_copy->baseband, mmi_chosen_data.baseband, BASEBAND_MAX_LEN);
-	strlcpy(mui_copy->carrier, carrier, CARRIER_MAX_LEN);
-	strlcpy(mui_copy->device, androidboot_device, DEVICE_MAX_LEN);
+	strscpy(mui_copy->machine, "", MACHINE_MAX_LEN);
+	strscpy(mui_copy->barcode, serialno, BARCODE_MAX_LEN);
+	strscpy(mui_copy->baseband, mmi_chosen_data.baseband, BASEBAND_MAX_LEN);
+	strscpy(mui_copy->carrier, carrier, CARRIER_MAX_LEN);
+	strscpy(mui_copy->device, androidboot_device, DEVICE_MAX_LEN);
 	mui_copy->radio = androidboot_radio;
-	strlcpy(mui_copy->radio_str, androidboot_radio_str, RADIO_MAX_LEN);
+	strscpy(mui_copy->radio_str, androidboot_radio_str, RADIO_MAX_LEN);
 	mui_copy->powerup_reason = mmi_chosen_data.powerup_reason;
 
 	pr_info("mmi_unit_info (SMEM) for modem: version = 0x%02x,"
@@ -130,27 +121,20 @@ static int mmi_unit_smem_setup(void)
 		mui_copy->baseband, mui_copy->carrier,
 		mui_copy->powerup_reason);
 
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(4,14,0)
-	if(!qcom_smem_alloc(QCOM_SMEM_HOST_ANY,
-		SMEM_KERNEL_RESERVE,
-		SMEM_KERNEL_RESERVE_SIZE))
-		mui = qcom_smem_get(QCOM_SMEM_HOST_ANY,
-			SMEM_KERNEL_RESERVE,
-			&mui_size);
-
-	if (!mui || mui_size != SMEM_KERNEL_RESERVE_SIZE) {
-#else
-	mui = (struct mmi_unit_info *) smem_alloc(SMEM_KERNEL_RESERVE,
-		SMEM_KERNEL_RESERVE_SIZE, 0, SMEM_ANY_HOST_FLAG);
-
-	if (!mui) {
-#endif
-		pr_err("%s: failed to allocate mmi_unit_info in SMEM\n",
-			__func__);
-		ret = 1;
+	/* The bootloader may have allocated the item already */
+	ret = qcom_smem_alloc(QCOM_SMEM_HOST_ANY, SMEM_KERNEL_RESERVE,
+			      SMEM_KERNEL_RESERVE_SIZE);
+	if (ret && ret != -EEXIST) {
+		pr_err("%s: failed to allocate mmi_unit_info in SMEM: %d\n",
+			__func__, ret);
 		goto err_free;
-	} else if (PTR_ERR(mui_copy) == -EPROBE_DEFER) {
-		pr_err("%s: SMEM not yet initialized\n", __func__);
+	}
+	ret = 0;
+
+	mui = qcom_smem_get(QCOM_SMEM_HOST_ANY, SMEM_KERNEL_RESERVE, &mui_size);
+	if (IS_ERR(mui) || mui_size < SMEM_KERNEL_RESERVE_SIZE) {
+		pr_err("%s: failed to get mmi_unit_info in SMEM\n", __func__);
+		mui = NULL;
 		ret = 1;
 		goto err_free;
 	}
@@ -168,21 +152,12 @@ static int unitinfo_open(struct inode *inode, struct file *file)
 	return single_open(file, unitinfo_seq_show, inode->i_private);
 }
 
-#if KERNEL_VERSION(5, 10, 0) <= LINUX_VERSION_CODE
 static const struct proc_ops unitinfo_operations = {
 	.proc_open		= unitinfo_open,
 	.proc_read		= seq_read,
 	.proc_lseek		= seq_lseek,
 	.proc_release	= single_release,
 };
-#else
-static const struct file_operations unitinfo_operations = {
-	.open		= unitinfo_open,
-	.read		= seq_read,
-	.llseek		= seq_lseek,
-	.release	= single_release,
-};
-#endif
 
 int mmi_unit_info_init(void)
 {

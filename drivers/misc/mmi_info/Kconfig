@@ -1,11 +1,15 @@
 # SPDX-License-Identifier: GPL-2.0-only
 
 config MMI_INFO
-	tristate "MMI INFO"
-	default n
+	tristate "Motorola unit information"
+	depends on QCOM_SMEM && OF && PROC_FS
 	help
-	 Say Y here if you have a mmi info compatible
-	 device connected.
+	  Say Y here if you have a mmi info compatible
+	  device connected.
 
-	 This driver can also be built as a module.  If so, the module
-	 will be called mmi_info.
+	  Fills the SMEM item Motorola's modem reads the unit details from and
+	  provides /proc/bootinfo, /proc/unitinfo, /sys/ram and /sys/storage.
+	  Load it before the modem boots.
+
+	  This driver can also be built as a module.  If so, the module
+	  will be called mmi_info.
