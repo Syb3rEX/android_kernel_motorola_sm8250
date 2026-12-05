@@ -335,6 +335,19 @@
 			qcom,vmid = <QCOM_SCM_VMID_MSS_MSA>;
 		};
 	};
+
+	/* Motorola tag partitions: /proc/config and /proc/hw */
+	utags {
+		compatible = "mmi,utags";
+		mmi,main-utags = "utags";
+		mmi,backup-utags = "utagsBackup";
+	};
+
+	utags-hw {
+		compatible = "mmi,utags";
+		mmi,main-utags = "hw";
+		mmi,dir-name = "hw";
+	};
 };
 
 &apps_rsc {
