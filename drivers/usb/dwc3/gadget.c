@@ -14,6 +14,7 @@
 #include <linux/spinlock.h>
 #include <linux/platform_device.h>
 #include <linux/pm_runtime.h>
+#include <linux/pm_wakeup.h>
 #include <linux/interrupt.h>
 #include <linux/io.h>
 #include <linux/list.h>
@@ -2724,6 +2725,28 @@ static void dwc3_gadget_disable_irq(struct dwc3 *dwc);
 static void __dwc3_gadget_stop(struct dwc3 *dwc);
 static int __dwc3_gadget_start(struct dwc3 *dwc);
 
+/*
+ * LOCAL: Android suspends whenever no wakeup source is held, which drops the
+ * USB connection (adb) as soon as the screen is off. Downstream dwc3-msm
+ * keeps the system awake while a host has the gadget connected; do the same
+ * from connection done until disconnect or USB bus suspend.
+ */
+static void dwc3_gadget_stay_awake(struct dwc3 *dwc, bool awake)
+{
+	if (!dwc->connect_ws)
+		return;
+
+	if (awake == dwc->connect_ws->active)
+		return;
+
+	dev_dbg(dwc->dev, "%s system awake for the host connection\n",
+		awake ? "keeping" : "releasing");
+	if (awake)
+		__pm_stay_awake(dwc->connect_ws);
+	else
+		__pm_relax(dwc->connect_ws);
+}
+
 static int dwc3_gadget_soft_disconnect(struct dwc3 *dwc)
 {
 	unsigned long flags;
@@ -2736,6 +2759,7 @@ static int dwc3_gadget_soft_disconnect(struct dwc3 *dwc)
 	}
 
 	dwc->connected = false;
+	dwc3_gadget_stay_awake(dwc, false);
 
 	/*
 	 * Attempt to end pending SETUP status phase, and not wait for the
@@ -3082,6 +3106,7 @@ static int dwc3_gadget_stop(struct usb_gadget *g)
 		device_wakeup_disable(dwc->sysdev);
 
 	spin_lock_irqsave(&dwc->lock, flags);
+	dwc3_gadget_stay_awake(dwc, false);
 	dwc->gadget_driver	= NULL;
 	dwc->max_cfg_eps = 0;
 	spin_unlock_irqrestore(&dwc->lock, flags);
@@ -4155,6 +4180,7 @@ static void dwc3_gadget_disconnect_interrupt(struct dwc3 *dwc)
 	dwc3_gadget_dctl_write_safe(dwc, reg);
 
 	dwc->connected = false;
+	dwc3_gadget_stay_awake(dwc, false);
 
 	dwc3_disconnect_gadget(dwc);
 
@@ -4266,6 +4292,8 @@ static void dwc3_gadget_conndone_interrupt(struct dwc3 *dwc)
 
 	if (!dwc->softconnect)
 		return;
+
+	dwc3_gadget_stay_awake(dwc, true);
 
 	reg = dwc3_readl(dwc, DWC3_DSTS);
 	speed = reg & DWC3_DSTS_CONNECTSPD;
@@ -4405,6 +4433,8 @@ static void dwc3_gadget_conndone_interrupt(struct dwc3 *dwc)
 static void dwc3_gadget_wakeup_interrupt(struct dwc3 *dwc, unsigned int evtinfo)
 {
 	dwc->suspended = false;
+	if (dwc->connected)
+		dwc3_gadget_stay_awake(dwc, true);
 
 	/*
 	 * TODO take core out of low power mode when that's
@@ -4547,6 +4577,8 @@ static void dwc3_gadget_suspend_interrupt(struct dwc3 *dwc,
 	if (!dwc->suspended && next == DWC3_LINK_STATE_U3) {
 		dwc->suspended = true;
 		dwc3_suspend_gadget(dwc);
+		/* host asleep, or (without VBUS sensing) the cable is gone */
+		dwc3_gadget_stay_awake(dwc, false);
 	}
 
 	dwc->link_state = next;
@@ -4946,6 +4978,10 @@ int dwc3_gadget_init(struct dwc3 *dwc)
 	if (dwc->sys_wakeup)
 		device_wakeup_disable(dwc->sysdev);
 
+	dwc->connect_ws = wakeup_source_register(dwc->dev, "dwc3-gadget-connected");
+	if (!dwc->connect_ws)
+		dev_warn(dwc->dev, "no wakeup source, the system may suspend while connected\n");
+
 	return 0;
 
 err5:
@@ -4987,6 +5023,8 @@ void dwc3_gadget_exit(struct dwc3 *dwc)
 	kfree(dwc->setup_buf);
 	dma_free_coherent(dwc->sysdev, sizeof(*dwc->ep0_trb) * 2,
 			  dwc->ep0_trb, dwc->ep0_trb_addr);
+	wakeup_source_unregister(dwc->connect_ws);
+	dwc->connect_ws = NULL;
 }
 EXPORT_SYMBOL_GPL(dwc3_gadget_exit);
 

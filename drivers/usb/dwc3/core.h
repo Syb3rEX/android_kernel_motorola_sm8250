@@ -1384,6 +1384,9 @@ struct dwc3 {
 
 	const char		*hsphy_interface;
 
+	/* LOCAL: held while a host has the gadget connected (Android) */
+	struct wakeup_source	*connect_ws;
+
 	unsigned		connected:1;
 	unsigned		softconnect:1;
 	unsigned		delayed_status:1;
