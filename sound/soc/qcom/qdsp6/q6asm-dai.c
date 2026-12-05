@@ -347,6 +347,12 @@ static int q6asm_dai_trigger(struct snd_soc_component *component,
 				       0, 0, 0);
 		break;
 	case SNDRV_PCM_TRIGGER_STOP:
+		/*
+		 * appl_ptr restarts within the first lap of the buffer after
+		 * the next prepare (an underrun stops the stream too), so the
+		 * queue must too, or ack() floods the DSP with periods.
+		 */
+		prtd->queue_ptr = 0;
 		ret = q6asm_cmd_nowait(prtd->audio_client, prtd->stream_id,
 				       CMD_EOS);
 		break;
