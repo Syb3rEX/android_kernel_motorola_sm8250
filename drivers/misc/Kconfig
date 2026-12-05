@@ -602,4 +602,5 @@ source "drivers/misc/amd-sbi/Kconfig"
 source "drivers/misc/rp1/Kconfig"
 source "drivers/misc/issei/Kconfig"
 source "drivers/misc/utag/Kconfig"
+source "drivers/misc/mmi_info/Kconfig"
 endmenu
