@@ -9,6 +9,7 @@
 #include <linux/dma-direction.h>
 #include <linux/refcount.h>
 #include <linux/scatterlist.h>
+#include <linux/skbuff.h>
 #include <linux/types.h>
 
 #include "gsi.h"
@@ -456,14 +457,18 @@ int gsi_trans_page_add(struct gsi_trans *trans, struct page *page, u32 size,
 	return 0;
 }
 
-/* Add an SKB transfer to a transaction.  No other TREs will be used. */
+/* Add an SKB transfer to a transaction.  The SKB's linear data and each of
+ * its fragments use one TRE; no other TREs will be used.
+ */
 int gsi_trans_skb_add(struct gsi_trans *trans, struct sk_buff *skb)
 {
 	struct scatterlist *sg = &trans->sgl[0];
 	u32 used_count;
 	int ret;
 
-	if (WARN_ON(trans->rsvd_count != 1))
+	if (WARN_ON(skb_has_frag_list(skb)))
+		return -EINVAL;
+	if (WARN_ON(trans->rsvd_count < 1 + skb_shinfo(skb)->nr_frags))
 		return -EINVAL;
 	if (WARN_ON(trans->used_count))
 		return -EINVAL;
