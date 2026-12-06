@@ -1255,18 +1255,15 @@ int ipa_endpoint_skb_tx(struct ipa_endpoint *endpoint, struct sk_buff *skb)
 		return -EBUSY;
 
 	ret = gsi_trans_skb_add(trans, skb);
-	if (ret)
-		goto err_trans_free;
+	if (ret) {
+		gsi_trans_free(trans);
+		return ret;
+	}
 	trans->data = skb;	/* transaction owns skb now */
 
 	gsi_trans_commit(trans, !netdev_xmit_more());
 
 	return 0;
-
-err_trans_free:
-	gsi_trans_free(trans);
-
-	return -ENOMEM;
 }
 
 static void ipa_endpoint_status(struct ipa_endpoint *endpoint)

@@ -183,7 +183,8 @@ ipa_start_xmit(struct sk_buff *skb, struct net_device *netdev)
 	(void)pm_runtime_put_autosuspend(dev);
 
 	if (ret) {
-		if (ret != -E2BIG)
+		/* Only a full channel is worth retrying */
+		if (ret == -EBUSY)
 			return NETDEV_TX_BUSY;
 		goto err_drop_skb;
 	}
