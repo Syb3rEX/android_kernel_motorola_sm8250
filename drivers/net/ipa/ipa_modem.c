@@ -581,6 +581,17 @@ int ipa_modem_start(struct ipa *ipa)
 
 	ipa->modem_netdev = netdev;
 
+	/* On IPA v4.7 (SM7250) the modem asserts soon after the AP starts
+	 * sending packets in more than one TRE.  Qualcomm's driver does use
+	 * scatter-gather here, but never puts more than 9 descriptors in a
+	 * packet on this channel (TLV FIFO 16 less a smart prefetch threshold
+	 * of 7); until that is matched, send linear packets only.
+	 */
+	if (ipa->version == IPA_VERSION_4_7) {
+		netdev->hw_features &= ~NETIF_F_SG;
+		netdev->features &= ~NETIF_F_SG;
+	}
+
 	ret = register_netdev(netdev);
 	if (ret) {
 		ipa->modem_netdev = NULL;
