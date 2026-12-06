@@ -21,3 +21,16 @@ config QCOM_IPA
 	  of QCOM_Q6V5_COMMON (Y or M).
 
 	  If unsure, say N.
+
+config QCOM_IPA_RMNET_IOCTL
+	bool "Downstream rmnet_ipa ioctl compatibility"
+	depends on QCOM_IPA
+	help
+	  Answer the private RMNET_IOCTL_* requests of Qualcomm's
+	  downstream rmnet_ipa driver on the modem network device, so
+	  that Qualcomm's userspace data manager (netmgrd) can set up
+	  data calls: endpoint queries return the endpoints used here,
+	  and data format requests are accepted as far as they match the
+	  fixed QMAP configuration of the endpoints.
+
+	  If unsure, say N.

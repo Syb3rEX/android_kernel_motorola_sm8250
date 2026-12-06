@@ -4,6 +4,7 @@
  * Copyright (C) 2018-2024 Linaro Ltd.
  */
 
+#include <linux/capability.h>
 #include <linux/errno.h>
 #include <linux/etherdevice.h>
 #include <linux/if_arp.h>
@@ -11,6 +12,8 @@
 #include <linux/netdevice.h>
 #include <linux/pm_runtime.h>
 #include <linux/skbuff.h>
+#include <linux/string.h>
+#include <linux/uaccess.h>
 #include <net/pkt_sched.h>
 
 #include <linux/remoteproc/qcom_rproc.h>
@@ -40,12 +43,16 @@ enum ipa_modem_state {
  * @tx:		Transmit endpoint pointer
  * @rx:		Receive endpoint pointer
  * @work:	Work structure used to wake the modem netdev TX queue
+ * @mru:	MRU last set through the downstream rmnet_ipa ioctls
  */
 struct ipa_priv {
 	struct ipa *ipa;
 	struct ipa_endpoint *tx;
 	struct ipa_endpoint *rx;
 	struct work_struct work;
+#ifdef CONFIG_QCOM_IPA_RMNET_IOCTL
+	u32 mru;
+#endif
 };
 
 /** ipa_open() - Opens the modem network interface */
@@ -209,10 +216,235 @@ void ipa_modem_skb_rx(struct net_device *netdev, struct sk_buff *skb)
 	}
 }
 
+#ifdef CONFIG_QCOM_IPA_RMNET_IOCTL
+/* Private ioctls of the downstream rmnet_ipa driver (msm_rmnet.h), as used
+ * by Qualcomm's netmgrd.  The commands are SIOCDEVPRIVATE + 1 to + 13.
+ */
+#define RMNET_IOCTL_SET_LLP_ETHERNET		0x89f1
+#define RMNET_IOCTL_SET_LLP_IP			0x89f2
+#define RMNET_IOCTL_GET_LLP			0x89f3
+#define RMNET_IOCTL_SET_QOS_ENABLE		0x89f4
+#define RMNET_IOCTL_SET_QOS_DISABLE		0x89f5
+#define RMNET_IOCTL_GET_QOS			0x89f6
+#define RMNET_IOCTL_GET_OPMODE			0x89f7
+#define RMNET_IOCTL_OPEN			0x89f8
+#define RMNET_IOCTL_CLOSE			0x89f9
+#define RMNET_IOCTL_FLOW_ENABLE			0x89fa
+#define RMNET_IOCTL_FLOW_DISABLE		0x89fb
+#define RMNET_IOCTL_FLOW_SET_HNDL		0x89fc
+#define RMNET_IOCTL_EXTENDED			0x89fd
+
+#define RMNET_IOCTL_GET_SUPPORTED_FEATURES	0x0000
+#define RMNET_IOCTL_SET_MRU			0x0001
+#define RMNET_IOCTL_GET_MRU			0x0002
+#define RMNET_IOCTL_GET_EPID			0x0003
+#define RMNET_IOCTL_GET_DRIVER_NAME		0x0004
+#define RMNET_IOCTL_ADD_MUX_CHANNEL		0x0005
+#define RMNET_IOCTL_SET_EGRESS_DATA_FORMAT	0x0006
+#define RMNET_IOCTL_SET_INGRESS_DATA_FORMAT	0x0007
+#define RMNET_IOCTL_SET_AGGREGATION_COUNT	0x0008
+#define RMNET_IOCTL_GET_AGGREGATION_COUNT	0x0009
+#define RMNET_IOCTL_SET_AGGREGATION_SIZE	0x000a
+#define RMNET_IOCTL_GET_AGGREGATION_SIZE	0x000b
+#define RMNET_IOCTL_FLOW_CONTROL		0x000c
+#define RMNET_IOCTL_GET_DFLT_CONTROL_CHANNEL	0x000d
+#define RMNET_IOCTL_GET_HWSW_MAP		0x000e
+#define RMNET_IOCTL_SET_RX_HEADROOM		0x000f
+#define RMNET_IOCTL_GET_EP_PAIR			0x0010
+#define RMNET_IOCTL_SET_XLAT_DEV_INFO		0x0015
+#define RMNET_IOCTL_GET_SG_SUPPORT		0x0017
+#define RMNET_IOCTL_SET_OFFLOAD			0x0018
+
+#define RMNET_IOCTL_FEAT_NOTIFY_MUX_CHANNEL		BIT(0)
+#define RMNET_IOCTL_FEAT_SET_EGRESS_DATA_FORMAT		BIT(1)
+#define RMNET_IOCTL_FEAT_SET_INGRESS_DATA_FORMAT	BIT(2)
+
+#define RMNET_IOCTL_EGRESS_FORMAT_MAP			BIT(1)
+#define RMNET_IOCTL_EGRESS_FORMAT_CHECKSUM		BIT(4)
+#define RMNET_IOCTL_INGRESS_FORMAT_MAP			BIT(1)
+#define RMNET_IOCTL_INGRESS_FORMAT_CHECKSUM		BIT(4)
+
+#define RMNET_MODE_NONE		0x00
+#define RMNET_MODE_LLP_IP	0x02
+
+/* The downstream driver's default; it is only reported back */
+#define IPA_RMNET_DEFAULT_MRU	1000
+
+struct rmnet_ioctl_extended {
+	u32 extended_ioctl;
+	union {
+		u32 data;
+		char if_name[IFNAMSIZ];
+		struct {
+			u32 mux_id;
+			char vchannel_name[IFNAMSIZ];
+		} rmnet_mux_val;
+		struct {
+			u32 consumer_pipe_num;
+			u32 producer_pipe_num;
+		} ipa_ep_pair;
+		struct {
+			u32 data;
+			u32 agg_size;
+			u32 agg_count;
+		} ingress_format;
+		struct {
+			u32 flags;
+			u8 mux_id;
+		} offload_params;
+	} u;
+};
+
+/* The endpoints are set up once for QMAP with checksum offload (and
+ * aggregation for RX); report whether a requested format matches that.
+ */
+static void ipa_rmnet_check_format(struct net_device *netdev, const char *dir,
+				   const struct ipa_endpoint *endpoint, u32 flags,
+				   u32 map_flag, u32 checksum_flag)
+{
+	bool map = !!(flags & map_flag);
+	bool checksum = !!(flags & checksum_flag);
+
+	if (map != endpoint->config.qmap || checksum != endpoint->config.checksum)
+		netdev_warn(netdev,
+			    "%s data format 0x%x differs from the endpoint (qmap %d checksum %d)\n",
+			    dir, flags, endpoint->config.qmap, endpoint->config.checksum);
+	else
+		netdev_info(netdev, "%s data format 0x%x\n", dir, flags);
+}
+
+static int ipa_rmnet_ioctl_extended(struct net_device *netdev,
+				    void __user *data)
+{
+	struct ipa_priv *priv = netdev_priv(netdev);
+	struct rmnet_ioctl_extended ext;
+	bool reply = false;
+
+	if (!capable(CAP_NET_ADMIN))
+		return -EPERM;
+	if (copy_from_user(&ext, data, sizeof(ext)))
+		return -EFAULT;
+
+	switch (ext.extended_ioctl) {
+	case RMNET_IOCTL_GET_SUPPORTED_FEATURES:
+		ext.u.data = RMNET_IOCTL_FEAT_NOTIFY_MUX_CHANNEL |
+			     RMNET_IOCTL_FEAT_SET_EGRESS_DATA_FORMAT |
+			     RMNET_IOCTL_FEAT_SET_INGRESS_DATA_FORMAT;
+		reply = true;
+		break;
+	case RMNET_IOCTL_SET_MRU:
+		priv->mru = ext.u.data;
+		break;
+	case RMNET_IOCTL_GET_MRU:
+		ext.u.data = priv->mru;
+		reply = true;
+		break;
+	case RMNET_IOCTL_GET_SG_SUPPORT:
+		ext.u.data = 0;
+		reply = true;
+		break;
+	case RMNET_IOCTL_GET_EPID:
+		/* The embedded data endpoint's interface number */
+		ext.u.data = 1;
+		reply = true;
+		break;
+	case RMNET_IOCTL_GET_EP_PAIR:
+		/* Named from the IPA side: it consumes what the AP sends */
+		ext.u.ipa_ep_pair.consumer_pipe_num = priv->tx->endpoint_id;
+		ext.u.ipa_ep_pair.producer_pipe_num = priv->rx->endpoint_id;
+		netdev_info(netdev, "endpoint pair: consumer %u producer %u\n",
+			    priv->tx->endpoint_id, priv->rx->endpoint_id);
+		reply = true;
+		break;
+	case RMNET_IOCTL_GET_DRIVER_NAME:
+		strscpy(ext.u.if_name, netdev->name, sizeof(ext.u.if_name));
+		reply = true;
+		break;
+	case RMNET_IOCTL_SET_EGRESS_DATA_FORMAT:
+		ipa_rmnet_check_format(netdev, "egress", priv->tx, ext.u.data,
+				       RMNET_IOCTL_EGRESS_FORMAT_MAP,
+				       RMNET_IOCTL_EGRESS_FORMAT_CHECKSUM);
+		break;
+	case RMNET_IOCTL_SET_INGRESS_DATA_FORMAT:
+		ipa_rmnet_check_format(netdev, "ingress", priv->rx, ext.u.data,
+				       RMNET_IOCTL_INGRESS_FORMAT_MAP,
+				       RMNET_IOCTL_INGRESS_FORMAT_CHECKSUM);
+		netdev_info(netdev, "ingress aggregation %u bytes %u packets requested\n",
+			    ext.u.ingress_format.agg_size,
+			    ext.u.ingress_format.agg_count);
+		break;
+	case RMNET_IOCTL_ADD_MUX_CHANNEL:
+		/* The rmnet links on top of this device do the muxing */
+		ext.u.rmnet_mux_val.vchannel_name[IFNAMSIZ - 1] = '\0';
+		netdev_info(netdev, "mux channel %u (%s)\n",
+			    ext.u.rmnet_mux_val.mux_id,
+			    ext.u.rmnet_mux_val.vchannel_name);
+		break;
+	case RMNET_IOCTL_SET_XLAT_DEV_INFO:
+	case RMNET_IOCTL_SET_AGGREGATION_COUNT:
+	case RMNET_IOCTL_GET_AGGREGATION_COUNT:
+	case RMNET_IOCTL_SET_AGGREGATION_SIZE:
+	case RMNET_IOCTL_GET_AGGREGATION_SIZE:
+	case RMNET_IOCTL_FLOW_CONTROL:
+	case RMNET_IOCTL_GET_DFLT_CONTROL_CHANNEL:
+	case RMNET_IOCTL_GET_HWSW_MAP:
+	case RMNET_IOCTL_SET_RX_HEADROOM:
+	case RMNET_IOCTL_SET_OFFLOAD:
+		/* Accepted without effect, as by the downstream driver */
+		netdev_dbg(netdev, "extended ioctl 0x%x ignored\n",
+			   ext.extended_ioctl);
+		break;
+	default:
+		netdev_info(netdev, "unsupported extended ioctl 0x%x\n",
+			    ext.extended_ioctl);
+		return -EINVAL;
+	}
+
+	if (reply && copy_to_user(data, &ext, sizeof(ext)))
+		return -EFAULT;
+
+	return 0;
+}
+
+static int ipa_rmnet_ioctl_mode(void __user *data, u32 mode)
+{
+	return copy_to_user(data, &mode, sizeof(mode)) ? -EFAULT : 0;
+}
+
+/* Called with the RTNL lock held */
+static int ipa_modem_siocdevprivate(struct net_device *netdev,
+				    struct ifreq *ifr, void __user *data,
+				    int cmd)
+{
+	switch (cmd) {
+	case RMNET_IOCTL_EXTENDED:
+		return ipa_rmnet_ioctl_extended(netdev, data);
+	case RMNET_IOCTL_GET_LLP:
+	case RMNET_IOCTL_GET_OPMODE:
+		return ipa_rmnet_ioctl_mode(data, RMNET_MODE_LLP_IP);
+	case RMNET_IOCTL_GET_QOS:
+		return ipa_rmnet_ioctl_mode(data, RMNET_MODE_NONE);
+	case RMNET_IOCTL_SET_LLP_ETHERNET:
+	case RMNET_IOCTL_SET_LLP_IP:
+	case RMNET_IOCTL_SET_QOS_DISABLE:
+	case RMNET_IOCTL_OPEN:
+	case RMNET_IOCTL_CLOSE:
+	case RMNET_IOCTL_FLOW_SET_HNDL:
+		return 0;
+	default:
+		netdev_info(netdev, "unsupported ioctl 0x%x\n", cmd);
+		return -EOPNOTSUPP;
+	}
+}
+#endif /* CONFIG_QCOM_IPA_RMNET_IOCTL */
+
 static const struct net_device_ops ipa_modem_ops = {
 	.ndo_open	= ipa_open,
 	.ndo_stop	= ipa_stop,
 	.ndo_start_xmit	= ipa_start_xmit,
+#ifdef CONFIG_QCOM_IPA_RMNET_IOCTL
+	.ndo_siocdevprivate = ipa_modem_siocdevprivate,
+#endif
 };
 
 /** ipa_modem_netdev_setup() - netdev setup function for the modem */
@@ -338,6 +570,9 @@ int ipa_modem_start(struct ipa *ipa)
 	priv->ipa = ipa;
 	priv->tx = ipa->name_map[IPA_ENDPOINT_AP_MODEM_TX];
 	priv->rx = ipa->name_map[IPA_ENDPOINT_AP_MODEM_RX];
+#ifdef CONFIG_QCOM_IPA_RMNET_IOCTL
+	priv->mru = IPA_RMNET_DEFAULT_MRU;
+#endif
 	INIT_WORK(&priv->work, ipa_modem_wake_queue_work);
 
 	priv->tx->netdev = netdev;
