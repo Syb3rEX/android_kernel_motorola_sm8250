@@ -617,6 +617,28 @@
 	status = "okay";
 };
 
+&camss {
+	/* Downstream powers all CSIPHYs from L5A only; L9A is the 1.2 V PHY PLL rail */
+	vdd-csiphy0-0p9-supply = <&vreg_l5a_0p88>;
+	vdd-csiphy0-1p25-supply = <&vreg_l9a_1p2>;
+	vdd-csiphy1-0p9-supply = <&vreg_l5a_0p88>;
+	vdd-csiphy1-1p25-supply = <&vreg_l9a_1p2>;
+	vdd-csiphy2-0p9-supply = <&vreg_l5a_0p88>;
+	vdd-csiphy2-1p25-supply = <&vreg_l9a_1p2>;
+	vdd-csiphy3-0p9-supply = <&vreg_l5a_0p88>;
+	vdd-csiphy3-1p25-supply = <&vreg_l9a_1p2>;
+
+	status = "okay";
+};
+
+&cci0 {
+	status = "okay";
+};
+
+&cci1 {
+	status = "okay";
+};
+
 &pm8150l_flash {
 	/* The rear flash on two channels; limits as the downstream DT */
 	status = "okay";
