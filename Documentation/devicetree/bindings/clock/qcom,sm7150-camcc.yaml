@@ -4,7 +4,7 @@
 $id: http://devicetree.org/schemas/clock/qcom,sm7150-camcc.yaml#
 $schema: http://devicetree.org/meta-schemas/core.yaml#
 
-title: Qualcomm Camera Clock & Reset Controller on SM7150
+title: Qualcomm Camera Clock & Reset Controller on SM7150 and SM7250
 
 maintainers:
   - Danila Tikhonov <danila@jiaxyga.com>
@@ -13,13 +13,17 @@ maintainers:
 
 description: |
   Qualcomm camera clock control module provides the clocks, resets and power
-  domains on SM7150.
+  domains on SM7150 and SM7250.
 
-  See also: include/dt-bindings/clock/qcom,sm7150-camcc.h
+  See also:
+    include/dt-bindings/clock/qcom,sm7150-camcc.h
+    include/dt-bindings/clock/qcom,sm7250-camcc.h
 
 properties:
   compatible:
-    const: qcom,sm7150-camcc
+    enum:
+      - qcom,sm7150-camcc
+      - qcom,sm7250-camcc
 
   clocks:
     items:
@@ -28,9 +32,10 @@ properties:
       - description: Sleep clock source
 
   power-domains:
-    maxItems: 1
-    description:
-      CX power domain.
+    minItems: 1
+    items:
+      - description: CX power domain
+      - description: MX power domain
 
 required:
   - compatible
@@ -39,6 +44,19 @@ required:
 
 allOf:
   - $ref: qcom,gcc.yaml#
+  - if:
+      properties:
+        compatible:
+          contains:
+            const: qcom,sm7250-camcc
+    then:
+      properties:
+        power-domains:
+          minItems: 2
+    else:
+      properties:
+        power-domains:
+          maxItems: 1
 
 unevaluatedProperties: false
 
