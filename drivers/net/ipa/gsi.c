@@ -90,6 +90,8 @@
 
 #define GSI_CMD_TIMEOUT			50	/* milliseconds */
 
+#define GSI_QUIESCE_TIMEOUT		1000	/* milliseconds */
+
 #define GSI_CHANNEL_STOP_RETRIES	10
 #define GSI_CHANNEL_MODEM_HALT_RETRIES	10
 #define GSI_CHANNEL_MODEM_FLOW_RETRIES	5	/* disable flow control only */
@@ -809,12 +811,20 @@ static struct gsi_trans *gsi_channel_trans_last(struct gsi_channel *channel)
 /* Wait for transaction activity on a channel to complete */
 static void gsi_channel_trans_quiesce(struct gsi_channel *channel)
 {
+	unsigned long timeout = msecs_to_jiffies(GSI_QUIESCE_TIMEOUT);
 	struct gsi_trans *trans;
 
-	/* Get the last transaction, and wait for it to complete */
+	/* Get the last transaction, and wait for it to complete.  A crashed
+	 * modem never completes a transmit to it, and its recovery has to
+	 * resume IPA (waiting for a runtime suspend stuck here) before it
+	 * resets the channel, so don't wait forever.
+	 */
 	trans = gsi_channel_trans_last(channel);
 	if (trans) {
-		wait_for_completion(&trans->completion);
+		if (!wait_for_completion_timeout(&trans->completion, timeout))
+			dev_warn(channel->gsi->dev,
+				 "channel %u not quiesced\n",
+				 gsi_channel_id(channel));
 		gsi_trans_free(trans);
 	}
 }
