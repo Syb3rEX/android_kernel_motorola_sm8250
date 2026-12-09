@@ -20,6 +20,7 @@
 
 #include <linux/bits.h>
 #include <linux/devm-helpers.h>
+#include <linux/iio/consumer.h>
 #include <linux/math64.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
@@ -63,7 +64,7 @@
 #define QG_SDAM_MAX_DIFF_PCT		10
 /* Used when neither the SDAM nor the battery node give a resistance */
 #define QG_DEFAULT_RBAT_UOHM		100000
-/* No battery temperature input yet */
+/* Used without a battery temperature input */
 #define QG_ASSUMED_TEMP_C		25
 /* Sleep needed before a good OCV replaces the charge count, as downstream */
 #define QG_GOOD_OCV_MIN_SLEEP_S		1800
@@ -77,6 +78,7 @@ struct qcom_qg {
 
 	struct power_supply *psy;
 	struct power_supply_battery_info *info;
+	struct iio_channel *temp_chan;	/* optional, millidegrees Celsius */
 	struct delayed_work work;
 	struct mutex lock;
 
@@ -142,9 +144,23 @@ static int qcom_qg_read_vi(struct qcom_qg *qg)
 	return 0;
 }
 
+static int qcom_qg_read_temp(struct qcom_qg *qg, int *temp_mc)
+{
+	if (!qg->temp_chan)
+		return -ENODATA;
+
+	return iio_read_channel_processed(qg->temp_chan, temp_mc);
+}
+
 static int qcom_qg_ocv_to_pct(struct qcom_qg *qg, int ocv_uv)
 {
-	int pct = power_supply_batinfo_ocv2cap(qg->info, ocv_uv, QG_ASSUMED_TEMP_C);
+	int temp_c = QG_ASSUMED_TEMP_C;
+	int temp_mc, pct;
+
+	if (!qcom_qg_read_temp(qg, &temp_mc))
+		temp_c = temp_mc / 1000;
+
+	pct = power_supply_batinfo_ocv2cap(qg->info, ocv_uv, temp_c);
 
 	return clamp(pct, 0, 100);
 }
@@ -260,6 +276,11 @@ static int qcom_qg_get_property(struct power_supply *psy,
 	case POWER_SUPPLY_PROP_VOLTAGE_MIN_DESIGN:
 		val->intval = qg->info->voltage_min_design_uv;
 		break;
+	case POWER_SUPPLY_PROP_TEMP:
+		ret = qcom_qg_read_temp(qg, &val->intval);
+		if (!ret)
+			val->intval /= 100;	/* tenths of a degree */
+		break;
 	default:
 		ret = -EINVAL;
 	}
@@ -282,6 +303,7 @@ static const enum power_supply_property qcom_qg_props[] = {
 	POWER_SUPPLY_PROP_CHARGE_FULL,
 	POWER_SUPPLY_PROP_CHARGE_FULL_DESIGN,
 	POWER_SUPPLY_PROP_VOLTAGE_MIN_DESIGN,
+	POWER_SUPPLY_PROP_TEMP,
 };
 
 static const struct power_supply_desc qcom_qg_desc = {
@@ -382,6 +404,14 @@ static int qcom_qg_probe(struct platform_device *pdev)
 		dev_warn(dev, "QG not ready (status1 %#x)\n", status);
 	if (!(status & QG_STATUS1_BATT_PRESENT))
 		dev_warn(dev, "no battery detected (status1 %#x)\n", status);
+
+	qg->temp_chan = devm_iio_channel_get(dev, "batt-temp");
+	if (IS_ERR(qg->temp_chan)) {
+		ret = PTR_ERR(qg->temp_chan);
+		if (ret != -ENODEV)
+			return dev_err_probe(dev, ret, "failed to get battery temperature\n");
+		qg->temp_chan = NULL;
+	}
 
 	cfg.drv_data = qg;
 	cfg.fwnode = dev_fwnode(dev);
@@ -497,3 +527,4 @@ module_platform_driver(qcom_qg_driver);
 
 MODULE_DESCRIPTION("Qualcomm QGauge fuel gauge driver");
 MODULE_LICENSE("GPL");
+MODULE_IMPORT_NS("IIO_CONSUMER");
