@@ -133,6 +133,9 @@ attach_err:
 	q6mvm_attach(mvm, cvp, false);
 cvp_err:
 	q6cvp_enable(cvp, false);
+	/* Stopping the path must not touch a vocproc that never ran */
+	q6voice_session_release(cvp);
+	p->runtime->sessions[Q6VOICE_SERVICE_CVP] = NULL;
 	return ret;
 }
 
