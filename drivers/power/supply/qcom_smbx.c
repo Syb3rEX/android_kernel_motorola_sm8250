@@ -448,6 +448,7 @@ struct smb_chip {
 	u8 initial_charge_enable;
 
 	struct delayed_work status_change_work;
+	struct notifier_block psy_nb;
 	int cable_irq;
 	bool wakeup_enabled;
 
@@ -677,9 +678,49 @@ static int smb_set_current_limit(struct smb_chip *chip, unsigned int val)
 			    val_raw);
 }
 
+/* A USB PD port (TCPM's power supply): the contract's current */
+static int smb_pd_current_max(struct power_supply *psy, void *data)
+{
+	union power_supply_propval val;
+	unsigned int *current_ua = data;
+
+	if (psy->desc->type != POWER_SUPPLY_TYPE_USB ||
+	    !(psy->desc->usb_types & BIT(POWER_SUPPLY_USB_TYPE_PD)))
+		return 0;
+
+	if (!power_supply_get_property(psy, POWER_SUPPLY_PROP_CURRENT_MAX, &val) &&
+	    val.intval > 0)
+		*current_ua = max_t(unsigned int, *current_ua, val.intval);
+
+	return 0;
+}
+
+static int smb_psy_notifier(struct notifier_block *nb, unsigned long event,
+			    void *data)
+{
+	struct smb_chip *chip = container_of(nb, struct smb_chip, psy_nb);
+	struct power_supply *psy = data;
+
+	if (event != PSY_EVENT_PROP_CHANGED || psy == chip->chg_psy ||
+	    psy->desc->type != POWER_SUPPLY_TYPE_USB ||
+	    !(psy->desc->usb_types & BIT(POWER_SUPPLY_USB_TYPE_PD)))
+		return NOTIFY_DONE;
+
+	schedule_delayed_work(&chip->status_change_work, msecs_to_jiffies(100));
+
+	return NOTIFY_OK;
+}
+
+static void smb_unregister_psy_notifier(void *data)
+{
+	struct smb_chip *chip = data;
+
+	power_supply_unreg_notifier(&chip->psy_nb);
+}
+
 static void smb_status_change_work(struct work_struct *work)
 {
-	unsigned int charger_type, current_ua;
+	unsigned int charger_type, current_ua, pd_ua;
 	int usb_online = 0;
 	int count, rc;
 	struct smb_chip *chip;
@@ -739,6 +780,14 @@ static void smb_status_change_work(struct work_struct *work)
 				current_ua = max(current_ua, TYPEC_1P5_CURRENT_UA);
 			dev_dbg(chip->dev, "Type-C sink status %#x\n", snk);
 		}
+
+		/*
+		 * A USB PD contract can allow more than the CC advertisement;
+		 * up to the 3 A stock allows (the charger takes 5 V only)
+		 */
+		pd_ua = 0;
+		power_supply_for_each_psy(&pd_ua, smb_pd_current_max);
+		current_ua = max(current_ua, min(pd_ua, TYPEC_3P0_CURRENT_UA));
 	}
 
 	dev_info(chip->dev, "input current limit %u uA\n", current_ua);
@@ -1548,6 +1597,15 @@ static int smb_probe(struct platform_device *pdev)
 	platform_set_drvdata(pdev, chip);
 
 	/* Initialise charger state */
+	/* Follow USB PD contracts (the Type-C port driver's power supply) */
+	chip->psy_nb.notifier_call = smb_psy_notifier;
+	rc = power_supply_reg_notifier(&chip->psy_nb);
+	if (rc)
+		return dev_err_probe(chip->dev, rc, "failed to register notifier\n");
+	rc = devm_add_action_or_reset(chip->dev, smb_unregister_psy_notifier, chip);
+	if (rc)
+		return rc;
+
 	schedule_delayed_work(&chip->status_change_work, 0);
 
 	return 0;
