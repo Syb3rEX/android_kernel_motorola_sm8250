@@ -268,6 +268,70 @@
 			<3520800 3>, <3430000 2>, <3291900 1>, <2795000 0>;
 	};
 
+	/*
+	 * Both battery cells have a 100k NTC on the 100k pull-up (measured), read
+	 * in mV against 1.875 V; the table is Qualcomm's NTCG104EF104 curve
+	 * (adcmap7_100k) at that divider
+	 */
+	battery_therm: thermal-sensor-battery {
+		compatible = "generic-adc-thermal";
+		#thermal-sensor-cells = <0>;
+		#io-channel-cells = <0>;
+		io-channels = <&pm7250b_adc ADC5_BAT_THERM_100K_PU>;
+		io-channel-names = "sensor-channel";
+		temperature-lookup-table = <
+			(-40960) 1832
+			(-35840) 1815
+			(-30720) 1792
+			(-25600) 1762
+			(-20480) 1723
+			(-15360) 1675
+			(-10240) 1616
+			(-5120) 1546
+			0 1463
+			5120 1371
+			10240 1269
+			15360 1161
+			20480 1049
+			25600 938
+			30720 829
+			35840 726
+			40960 631
+			46080 544
+			51200 467
+			56320 400
+			61440 341
+			66560 290
+			71680 247
+			76800 210
+			81920 179
+			87040 153
+			92160 131
+			97280 112
+			102400 96
+			107520 83
+			112640 72
+			117760 62
+			122880 54
+			128000 47
+			130048 44
+		>;
+	};
+
+	thermal-zones {
+		battery-thermal {
+			thermal-sensors = <&battery_therm>;
+
+			trips {
+				trip0 {
+					temperature = <125000>;
+					hysteresis = <1000>;
+					type = "passive";
+				};
+			};
+		};
+	};
+
 	/* Bootloader fills in the real banks (~6 GiB) */
 	memory@80000000 {
 		device_type = "memory";
@@ -547,6 +611,8 @@
 &pm7250b_qg {
 	monitored-battery = <&battery>;
 	power-supplies = <&pm7250b_charger>;
+	io-channels = <&battery_therm>;
+	io-channel-names = "batt-temp";
 
 	status = "okay";
 };
