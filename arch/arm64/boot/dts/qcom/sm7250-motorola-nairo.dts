@@ -162,6 +162,13 @@
 		charge-full-design-microamp-hours = <5000000>;
 		voltage-min-design-microvolt = <3200000>;
 		/*
+		 * Stock charges at up to 4 A with Motorola's temperature
+		 * steps (2.5 A at 10-15 and 45-60 degrees C). Without them
+		 * stay at 3 A, all a 5 V Type-C source gives; the PMIC's
+		 * hardware JEITA limits still apply.
+		 */
+		constant-charge-current-max-microamp = <3000000>;
+		/*
 		 * Downstream learns the battery resistance at runtime; this is
 		 * the voltage drop per ampere measured at about 95% charge,
 		 * connector and sense path included.
