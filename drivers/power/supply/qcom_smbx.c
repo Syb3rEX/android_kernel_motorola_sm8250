@@ -790,6 +790,23 @@ static void smb_status_change_work(struct work_struct *work)
 		current_ua = max(current_ua, min(pd_ua, TYPEC_3P0_CURRENT_UA));
 	}
 
+	/*
+	 * After APSD the hardware applies the limit of the detected type
+	 * (500 mA for SDP), not the configured one: for more (Type-C or PD
+	 * current) let the configured limit override it, as downstream's
+	 * high-current mode does (smblib_icl_override(SW_OVERRIDE_HC_MODE)).
+	 */
+	if (chip->gen == SMB5) {
+		regmap_update_bits(chip->regmap, chip->base + USBIN_ICL_OPTIONS,
+				   USBIN_MODE_CHG_BIT, USBIN_MODE_CHG_BIT);
+		regmap_update_bits(chip->regmap, chip->base + CMD_ICL_OVERRIDE,
+				   ICL_OVERRIDE_BIT, 0);
+		regmap_update_bits(chip->regmap, chip->base + USBIN_LOAD_CFG,
+				   ICL_OVERRIDE_AFTER_APSD_BIT,
+				   current_ua > SDP_CURRENT_UA ?
+				   ICL_OVERRIDE_AFTER_APSD_BIT : 0);
+	}
+
 	dev_info(chip->dev, "input current limit %u uA\n", current_ua);
 	smb_set_current_limit(chip, current_ua);
 	power_supply_changed(chip->chg_psy);
