@@ -5386,7 +5386,7 @@ static int camss_subdev_notifier_bound(struct v4l2_async_notifier *async,
 	struct csiphy_device *csiphy = &camss->csiphy[id];
 
 	csiphy->cfg.csi2 = &csd->interface.csi2;
-	subdev->host_priv = csiphy;
+	subdev->host_priv = csd;
 
 	return 0;
 }
@@ -5395,17 +5395,29 @@ static int camss_subdev_notifier_complete(struct v4l2_async_notifier *async)
 {
 	struct camss *camss = container_of(async, struct camss, notifier);
 	struct v4l2_device *v4l2_dev = &camss->v4l2_dev;
+	unsigned int sensors[CAMSS_RES_MAX] = { };
 	struct v4l2_subdev *sd;
 
+	/* Count the sensors behind each CSIPHY */
 	list_for_each_entry(sd, &v4l2_dev->subdevs, list) {
-		struct csiphy_device *csiphy = sd->host_priv;
+		struct camss_async_subdev *csd = sd->host_priv;
+
+		if (csd && csd->interface.csiphy_id < CAMSS_RES_MAX)
+			sensors[csd->interface.csiphy_id]++;
+	}
+
+	list_for_each_entry(sd, &v4l2_dev->subdevs, list) {
+		struct camss_async_subdev *csd = sd->host_priv;
 		struct media_entity *input, *sensor;
+		struct csiphy_device *csiphy;
 		unsigned int i;
+		u32 flags;
 		int ret;
 
-		if (!csiphy)
+		if (!csd)
 			continue;
 
+		csiphy = &camss->csiphy[csd->interface.csiphy_id];
 		input = &csiphy->subdev.entity;
 		sensor = &sd->entity;
 
@@ -5419,9 +5431,15 @@ static int camss_subdev_notifier_complete(struct v4l2_async_notifier *async)
 			return -EINVAL;
 		}
 
+		/*
+		 * Sensors sharing a CSIPHY (behind a MIPI switch) get links
+		 * the user enables one at a time.
+		 */
+		flags = sensors[csd->interface.csiphy_id] > 1 ? 0 :
+			MEDIA_LNK_FL_IMMUTABLE | MEDIA_LNK_FL_ENABLED;
+
 		ret = media_create_pad_link(sensor, i, input,
-					    MSM_CSIPHY_PAD_SINK,
-					    MEDIA_LNK_FL_IMMUTABLE | MEDIA_LNK_FL_ENABLED);
+					    MSM_CSIPHY_PAD_SINK, flags);
 		if (ret < 0) {
 			camss_link_err(camss, sensor->name, input->name, ret);
 			return ret;

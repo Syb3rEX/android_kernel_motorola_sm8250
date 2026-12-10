@@ -860,6 +860,27 @@ static int csiphy_link_setup(struct media_entity *entity,
 			     const struct media_pad *local,
 			     const struct media_pad *remote, u32 flags)
 {
+	/*
+	 * A sensor link on a CSIPHY shared by several sensors: allow one at a
+	 * time and use that sensor's lane configuration.
+	 */
+	if ((local->flags & MEDIA_PAD_FL_SINK) &&
+	    (flags & MEDIA_LNK_FL_ENABLED)) {
+		struct v4l2_subdev *sd = media_entity_to_v4l2_subdev(entity);
+		struct csiphy_device *csiphy = v4l2_get_subdevdata(sd);
+		struct v4l2_subdev *sensor =
+			media_entity_to_v4l2_subdev(remote->entity);
+		struct camss_async_subdev *csd = sensor->host_priv;
+
+		if (media_pad_remote_pad_first(local))
+			return -EBUSY;
+
+		if (csd)
+			csiphy->cfg.csi2 = &csd->interface.csi2;
+
+		return 0;
+	}
+
 	if ((local->flags & MEDIA_PAD_FL_SOURCE) &&
 	    (flags & MEDIA_LNK_FL_ENABLED)) {
 		struct v4l2_subdev *sd;
