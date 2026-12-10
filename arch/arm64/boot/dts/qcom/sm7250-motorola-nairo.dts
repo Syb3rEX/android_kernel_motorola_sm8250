@@ -648,6 +648,14 @@
 };
 
 &cci0_i2c0 {
+	/* Rear main camera focus motor */
+	cam_main_vcm: camera-lens@c {
+		compatible = "dongwoon,dw9767";
+		reg = <0x0c>;
+		vin-supply = <&cam_iovdd>;
+		vdd-supply = <&cam_af_vdd>;
+	};
+
 	/* Rear main camera on CSIPHY2 */
 	camera@2d {
 		compatible = "samsung,s5kgm1sp";
@@ -667,6 +675,7 @@
 
 		orientation = <1>;
 		rotation = <270>;
+		lens-focus = <&cam_main_vcm>;
 
 		port {
 			cam_main_ep: endpoint {
@@ -1090,6 +1099,12 @@
 
 			cam_main_avdd: ldo3 {
 				regulator-name = "cam_main_front_avdd";
+				regulator-min-microvolt = <2800000>;
+				regulator-max-microvolt = <2800000>;
+			};
+
+			cam_af_vdd: ldo5 {
+				regulator-name = "cam_main_macro_afvdd";
 				regulator-min-microvolt = <2800000>;
 				regulator-max-microvolt = <2800000>;
 			};
