@@ -13,6 +13,7 @@
 #include <dt-bindings/gpio/gpio.h>
 #include <dt-bindings/input/input.h>
 #include <dt-bindings/leds/common.h>
+#include <dt-bindings/media/video-interfaces.h>
 #include <dt-bindings/pinctrl/qcom,pmic-gpio.h>
 #include <dt-bindings/regulator/qcom,rpmh-regulator.h>
 #include <dt-bindings/sound/qcom,q6asm.h>
@@ -629,10 +630,52 @@
 	vdd-csiphy3-1p25-supply = <&vreg_l9a_1p2>;
 
 	status = "okay";
+
+	ports {
+		port@2 {
+			csiphy2_ep: endpoint {
+				clock-lanes = <7>;
+				data-lanes = <0 1 2 3>;
+				bus-type = <MEDIA_BUS_TYPE_CSI2_DPHY>;
+				remote-endpoint = <&cam_main_ep>;
+			};
+		};
+	};
 };
 
 &cci0 {
 	status = "okay";
+};
+
+&cci0_i2c0 {
+	/* Rear main camera on CSIPHY2 */
+	camera@2d {
+		compatible = "samsung,s5kgm1sp";
+		reg = <0x2d>;
+
+		clocks = <&camcc CAM_CC_MCLK2_CLK>;
+		assigned-clocks = <&camcc CAM_CC_MCLK2_CLK>;
+		assigned-clock-rates = <24000000>;
+
+		vddio-supply = <&cam_iovdd>;
+		vdda-supply = <&cam_main_avdd>;
+		vddd-supply = <&cam_dvdd>;
+
+		reset-gpios = <&pm8150l_gpios 6 GPIO_ACTIVE_LOW>;
+		pinctrl-0 = <&cam_mclk2_default>, <&cam_main_reset_n>;
+		pinctrl-names = "default";
+
+		orientation = <1>;
+		rotation = <270>;
+
+		port {
+			cam_main_ep: endpoint {
+				data-lanes = <1 2 3 4>;
+				link-frequencies = /bits/ 64 <600000000>;
+				remote-endpoint = <&csiphy2_ep>;
+			};
+		};
+	};
 };
 
 &cci1 {
@@ -709,6 +752,14 @@
 		power-source = <0>;
 		bias-pull-up;
 		input-enable;
+	};
+
+	cam_main_reset_n: cam-main-reset-n-state {
+		pins = "gpio6";
+		function = PMIC_GPIO_FUNC_NORMAL;
+		power-source = <0>;
+		bias-disable;
+		output-low;
 	};
 };
 
@@ -1021,6 +1072,35 @@
 		awinic,cont-zc-threshold = <0xff1>;
 	};
 
+	/* Camera power: LDOs for the sensors (downstream: semi,wl2864c) */
+	camera-pmic@29 {
+		compatible = "willsemi,wl2864c";
+		reg = <0x29>;
+		enable-gpios = <&tlmm 44 GPIO_ACTIVE_LOW>;
+		pinctrl-0 = <&cam_pmic_en>;
+		pinctrl-names = "default";
+
+		regulators {
+			cam_dvdd: ldo1 {
+				regulator-name = "cam_main_front_dvdd";
+				regulator-min-microvolt = <1050000>;
+				regulator-max-microvolt = <1050000>;
+			};
+
+			cam_main_avdd: ldo3 {
+				regulator-name = "cam_main_front_avdd";
+				regulator-min-microvolt = <2800000>;
+				regulator-max-microvolt = <2800000>;
+			};
+
+			cam_iovdd: ldo7 {
+				regulator-name = "cam_iovdd";
+				regulator-min-microvolt = <1800000>;
+				regulator-max-microvolt = <1800000>;
+			};
+		};
+	};
+
 	/* speaker amplifier on secondary MI2S */
 	speaker_amp: audio-amplifier@34 {
 		compatible = "awinic,aw882xx";
@@ -1067,6 +1147,20 @@
 	 * from Linux hangs the bus.
 	 */
 	gpio-reserved-ranges = <59 4>;
+
+	cam_mclk2_default: cam-mclk2-default-state {
+		pins = "gpio15";
+		function = "cam_mclk";
+		drive-strength = <6>;
+		bias-disable;
+	};
+
+	cam_pmic_en: cam-pmic-en-state {
+		pins = "gpio44";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
 
 	sdc2_card_det_n: sd-card-det-n-state {
 		pins = "gpio69";
