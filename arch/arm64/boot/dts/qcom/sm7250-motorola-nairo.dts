@@ -341,6 +341,89 @@
 		pinctrl-names = "default";
 	};
 
+	/*
+	 * CCI1 bus 0 through the camera MIPI switch: the rear and front
+	 * ultrawide sensors answer at the same address and share CSIPHY0, and
+	 * its select line picks one of them for both.
+	 */
+	i2c-mux-cam-wide {
+		compatible = "i2c-mux-gpio";
+		#address-cells = <1>;
+		#size-cells = <0>;
+		i2c-parent = <&cci1_i2c0>;
+		mux-gpios = <&pm8150l_gpios 11 GPIO_ACTIVE_HIGH>;
+		pinctrl-0 = <&cam_mipi_sw>;
+		pinctrl-names = "default";
+
+		/* Front ultrawide */
+		i2c@0 {
+			reg = <0>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			camera@2d {
+				compatible = "samsung,s5k4h7";
+				reg = <0x2d>;
+
+				clocks = <&camcc CAM_CC_MCLK0_CLK>;
+				assigned-clocks = <&camcc CAM_CC_MCLK0_CLK>;
+				assigned-clock-rates = <24000000>;
+
+				vddio-supply = <&cam_iovdd>;
+				vdda-supply = <&cam_main_avdd>;
+				vddd-supply = <&cam_wide_dvdd>;
+
+				reset-gpios = <&pm8150l_gpios 2 GPIO_ACTIVE_LOW>;
+				pinctrl-0 = <&cam_mclk0_default>, <&cam_front_wide_reset_n>;
+				pinctrl-names = "default";
+
+				orientation = <0>;
+				rotation = <90>;
+
+				port {
+					cam_front_wide_ep: endpoint {
+						data-lanes = <1 2 3 4>;
+						link-frequencies = /bits/ 64 <336000000>;
+						remote-endpoint = <&csiphy0_front_ep>;
+					};
+				};
+			};		};
+
+		/* Rear ultrawide */
+		i2c@1 {
+			reg = <1>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			camera@2d {
+				compatible = "samsung,s5k4h7";
+				reg = <0x2d>;
+
+				clocks = <&camcc CAM_CC_MCLK4_CLK>;
+				assigned-clocks = <&camcc CAM_CC_MCLK4_CLK>;
+				assigned-clock-rates = <24000000>;
+
+				vddio-supply = <&cam_iovdd>;
+				vdda-supply = <&cam_wide_avdd>;
+				vddd-supply = <&cam_wide_dvdd>;
+
+				reset-gpios = <&pm8150l_gpios 8 GPIO_ACTIVE_LOW>;
+				pinctrl-0 = <&cam_mclk4_default>, <&cam_wide_reset_n>;
+				pinctrl-names = "default";
+
+				orientation = <1>;
+				rotation = <270>;
+
+				port {
+					cam_wide_ep: endpoint {
+						data-lanes = <1 2 3 4>;
+						link-frequencies = /bits/ 64 <336000000>;
+						remote-endpoint = <&csiphy0_ep>;
+					};
+				};
+			};		};
+	};
+
 	thermal-zones {
 		battery-thermal {
 			thermal-sensors = <&battery_therm>;
@@ -645,12 +728,25 @@
 	status = "okay";
 
 	ports {
+		/* Rear and front ultrawide, behind the MIPI switch */
 		port@0 {
-			csiphy0_ep: endpoint {
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			csiphy0_ep: endpoint@0 {
+				reg = <0>;
 				clock-lanes = <7>;
 				data-lanes = <0 1 2 3>;
 				bus-type = <MEDIA_BUS_TYPE_CSI2_DPHY>;
 				remote-endpoint = <&cam_wide_ep>;
+			};
+
+			csiphy0_front_ep: endpoint@1 {
+				reg = <1>;
+				clock-lanes = <7>;
+				data-lanes = <0 1 2 3>;
+				bus-type = <MEDIA_BUS_TYPE_CSI2_DPHY>;
+				remote-endpoint = <&cam_front_wide_ep>;
 			};
 		};
 
@@ -758,41 +854,6 @@
 	status = "okay";
 };
 
-&cci1_i2c0 {
-	/*
-	 * Rear ultrawide camera on CSIPHY0 through the MIPI switch. The front
-	 * ultrawide behind the other side of the switch answers at the same
-	 * address on this bus, so only one of them can be described.
-	 */
-	camera@2d {
-		compatible = "samsung,s5k4h7";
-		reg = <0x2d>;
-
-		clocks = <&camcc CAM_CC_MCLK4_CLK>;
-		assigned-clocks = <&camcc CAM_CC_MCLK4_CLK>;
-		assigned-clock-rates = <24000000>;
-
-		vddio-supply = <&cam_iovdd>;
-		vdda-supply = <&cam_wide_avdd>;
-		vddd-supply = <&cam_wide_dvdd>;
-
-		reset-gpios = <&pm8150l_gpios 8 GPIO_ACTIVE_LOW>;
-		pinctrl-0 = <&cam_mclk4_default>, <&cam_wide_reset_n>,
-			    <&cam_mipi_sw_rear>;
-		pinctrl-names = "default";
-
-		orientation = <1>;
-		rotation = <270>;
-
-		port {
-			cam_wide_ep: endpoint {
-				data-lanes = <1 2 3 4>;
-				link-frequencies = /bits/ 64 <336000000>;
-				remote-endpoint = <&csiphy0_ep>;
-			};
-		};
-	};
-};
 
 &pm8150l_flash {
 	/* The rear flash on two channels; limits as the downstream DT */
@@ -867,8 +928,8 @@
 		input-enable;
 	};
 
-	/* MIPI switch on CSIPHY0: enabled (low) and set to the rear ultrawide */
-	cam_mipi_sw_rear: cam-mipi-sw-rear-state {
+	/* MIPI switch on CSIPHY0: enabled (low); select 1 rear, 0 front ultrawide */
+	cam_mipi_sw: cam-mipi-sw-state {
 		en-pins {
 			pins = "gpio4";
 			function = PMIC_GPIO_FUNC_NORMAL;
@@ -882,8 +943,15 @@
 			function = PMIC_GPIO_FUNC_NORMAL;
 			power-source = <0>;
 			bias-disable;
-			output-high;
 		};
+	};
+
+	cam_front_wide_reset_n: cam-front-wide-reset-n-state {
+		pins = "gpio2";
+		function = PMIC_GPIO_FUNC_NORMAL;
+		power-source = <0>;
+		bias-disable;
+		output-low;
 	};
 
 	cam_front_dvdd_en: cam-front-dvdd-en-state {
@@ -1321,6 +1389,13 @@
 	 * from Linux hangs the bus.
 	 */
 	gpio-reserved-ranges = <59 4>;
+
+	cam_mclk0_default: cam-mclk0-default-state {
+		pins = "gpio13";
+		function = "cam_mclk";
+		drive-strength = <6>;
+		bias-disable;
+	};
 
 	cam_mclk1_default: cam-mclk1-default-state {
 		pins = "gpio14";
