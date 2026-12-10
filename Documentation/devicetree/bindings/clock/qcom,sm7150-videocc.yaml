@@ -4,7 +4,7 @@
 $id: http://devicetree.org/schemas/clock/qcom,sm7150-videocc.yaml#
 $schema: http://devicetree.org/meta-schemas/core.yaml#
 
-title: Qualcomm Video Clock & Reset Controller on SM7150
+title: Qualcomm Video Clock & Reset Controller on SM7150 and SM7250
 
 maintainers:
   - Danila Tikhonov <danila@jiaxyga.com>
@@ -13,18 +13,34 @@ maintainers:
 
 description: |
   Qualcomm video clock control module provides the clocks, resets and power
-  domains on SM7150.
+  domains on SM7150 and SM7250.
 
-  See also: include/dt-bindings/clock/qcom,videocc-sm7150.h
+  See also:
+    include/dt-bindings/clock/qcom,sm7150-videocc.h
+    include/dt-bindings/clock/qcom,sm7250-videocc.h
 
 properties:
   compatible:
-    const: qcom,sm7150-videocc
+    enum:
+      - qcom,sm7150-videocc
+      - qcom,sm7250-videocc
 
   clocks:
+    minItems: 2
     items:
       - description: Board XO source
       - description: Board Always On XO source
+      - description: Sleep clock source
+
+  nvmem-cells:
+    maxItems: 1
+    description:
+      Video (iris) fuse that says whether the multipipe mode or the highest
+      core frequency is disabled on this part.
+
+  nvmem-cell-names:
+    items:
+      - const: iris-bin
 
   power-domains:
     maxItems: 1
@@ -38,6 +54,21 @@ required:
 
 allOf:
   - $ref: qcom,gcc.yaml#
+  - if:
+      properties:
+        compatible:
+          contains:
+            const: qcom,sm7250-videocc
+    then:
+      properties:
+        clocks:
+          minItems: 3
+    else:
+      properties:
+        clocks:
+          maxItems: 2
+        nvmem-cells: false
+        nvmem-cell-names: false
 
 unevaluatedProperties: false
 
