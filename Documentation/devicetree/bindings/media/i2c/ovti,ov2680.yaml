@@ -4,7 +4,7 @@
 $id: http://devicetree.org/schemas/media/i2c/ovti,ov2680.yaml#
 $schema: http://devicetree.org/meta-schemas/core.yaml#
 
-title: Omnivision OV2680 CMOS Sensor
+title: Omnivision OV2680 and OV2180 CMOS Sensors
 
 maintainers:
   - Rui Miguel Silva <rmfrfs@gmail.com>
@@ -17,9 +17,13 @@ description: |-
   interface. The OV2680 has an image array capable of operating at up to 30
   frames per second (fps) in UXGA resolution.
 
+  The OV2180 is a monochrome variant of the OV2680 with the same register map.
+
 properties:
   compatible:
-    const: ovti,ov2680
+    enum:
+      - ovti,ov2180
+      - ovti,ov2680
 
   reg:
     maxItems: 1
@@ -75,9 +79,17 @@ required:
   - clock-names
   - DOVDD-supply
   - AVDD-supply
-  - DVDD-supply
   - reset-gpios
   - port
+
+allOf:
+  - if:
+      properties:
+        compatible:
+          const: ovti,ov2680
+    then:
+      required:
+        - DVDD-supply
 
 additionalProperties: false
 

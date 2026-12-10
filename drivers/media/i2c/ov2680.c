@@ -2,6 +2,8 @@
 /*
  * Omnivision OV2680 CMOS Image Sensor driver
  *
+ * The OV2180 is a monochrome variant with the same register map.
+ *
  * Copyright (C) 2018 Linaro Ltd
  *
  * Based on OV5640 Sensor Driver
@@ -18,6 +20,7 @@
 #include <linux/init.h>
 #include <linux/module.h>
 #include <linux/pm_runtime.h>
+#include <linux/property.h>
 #include <linux/regmap.h>
 #include <linux/regulator/consumer.h>
 
@@ -119,6 +122,14 @@ static const u8 ov2680_pll_multipliers[] = {
 	[OV2680_24_MHZ] = 55,
 };
 
+struct ov2680_chip_info {
+	bool mono;
+};
+
+static const struct ov2680_chip_info ov2180_chip_info = {
+	.mono = true,
+};
+
 struct ov2680_ctrls {
 	struct v4l2_ctrl_handler handler;
 	struct v4l2_ctrl *exposure;
@@ -162,6 +173,7 @@ struct ov2680_dev {
 	struct mutex			lock; /* protect members */
 
 	bool				is_streaming;
+	bool				mono;
 
 	struct ov2680_ctrls		ctrls;
 	struct ov2680_mode		mode;
@@ -290,6 +302,11 @@ static void ov2680_set_bayer_order(struct ov2680_dev *sensor,
 				   struct v4l2_mbus_framefmt *fmt)
 {
 	int hv_flip = 0;
+
+	if (sensor->mono) {
+		fmt->code = MEDIA_BUS_FMT_Y10_1X10;
+		return;
+	}
 
 	if (sensor->ctrls.vflip && sensor->ctrls.vflip->val)
 		hv_flip += 1;
@@ -1171,6 +1188,7 @@ out_free_bus_cfg:
 static int ov2680_probe(struct i2c_client *client)
 {
 	struct device *dev = &client->dev;
+	const struct ov2680_chip_info *info;
 	struct ov2680_dev *sensor;
 	int ret;
 
@@ -1179,6 +1197,9 @@ static int ov2680_probe(struct i2c_client *client)
 		return -ENOMEM;
 
 	sensor->dev = &client->dev;
+
+	info = device_get_match_data(dev);
+	sensor->mono = info && info->mono;
 
 	sensor->regmap = devm_cci_regmap_init_i2c(client, 16);
 	if (IS_ERR(sensor->regmap))
@@ -1298,6 +1319,7 @@ static DEFINE_RUNTIME_DEV_PM_OPS(ov2680_pm_ops, ov2680_suspend, ov2680_resume,
 				 NULL);
 
 static const struct of_device_id ov2680_dt_ids[] = {
+	{ .compatible = "ovti,ov2180", .data = &ov2180_chip_info },
 	{ .compatible = "ovti,ov2680" },
 	{ /* sentinel */ },
 };
