@@ -716,15 +716,16 @@
 		compatible = "usb-c-connector";
 
 		/*
-		 * Charging only, at 5 V: the charger doesn't take the 9 V stock
-		 * negotiates yet, and the port stays a USB device (no OTG, no
-		 * role switching). A PD source then gives 3 A instead of the
-		 * default USB current.
+		 * Charging only: the port stays a USB device (no OTG, no role
+		 * switching). PD sources give up to 5 V 3 A or 9 V 2 A; the
+		 * charger's adapter setting already accepts 9 V.
 		 */
 		power-role = "sink";
 		data-role = "device";
-		sink-pdos = <PDO_FIXED(5000, 3000, PDO_FIXED_USB_COMM)>;
-		op-sink-microwatt = <15000000>;
+		/* Downstream also stops at 9 V (qcom,pd-voltage-max-uv) */
+		sink-pdos = <PDO_FIXED(5000, 3000, PDO_FIXED_USB_COMM)
+			     PDO_FIXED(9000, 2000, 0)>;
+		op-sink-microwatt = <18000000>;
 	};
 };
 
