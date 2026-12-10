@@ -996,6 +996,13 @@ config VIDEO_DW9719
 	  This is designed for linear control of voice coil motors,
 	  controlled via I2C serial interface.
 
+config VIDEO_DW9767
+	tristate "DW9767 and GT9772 lens voice coil support"
+	help
+	  This is a driver for the Dongwoon DW9767 and Giantec GT9772 camera
+	  lens voice coils, 10-bit DACs with I2C control, used in camera
+	  modules for autofocus.
+
 config VIDEO_DW9768
 	tristate "DW9768 lens voice coil support"
 	help
