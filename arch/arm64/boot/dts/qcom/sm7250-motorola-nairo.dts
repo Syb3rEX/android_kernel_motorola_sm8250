@@ -328,6 +328,19 @@
 		>;
 	};
 
+	/* Front camera core supply, switched by a PMIC GPIO */
+	cam_front_dvdd: regulator-cam-front-dvdd {
+		compatible = "regulator-fixed";
+		regulator-name = "cam_front_dvdd";
+		regulator-min-microvolt = <1200000>;
+		regulator-max-microvolt = <1200000>;
+		regulator-enable-ramp-delay = <135>;
+		gpio = <&pm8150l_gpios 10 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		pinctrl-0 = <&cam_front_dvdd_en>;
+		pinctrl-names = "default";
+	};
+
 	thermal-zones {
 		battery-thermal {
 			thermal-sensors = <&battery_therm>;
@@ -632,6 +645,24 @@
 	status = "okay";
 
 	ports {
+		port@0 {
+			csiphy0_ep: endpoint {
+				clock-lanes = <7>;
+				data-lanes = <0 1 2 3>;
+				bus-type = <MEDIA_BUS_TYPE_CSI2_DPHY>;
+				remote-endpoint = <&cam_wide_ep>;
+			};
+		};
+
+		port@1 {
+			csiphy1_ep: endpoint {
+				clock-lanes = <7>;
+				data-lanes = <0 1 2 3>;
+				bus-type = <MEDIA_BUS_TYPE_CSI2_DPHY>;
+				remote-endpoint = <&cam_front_ep>;
+			};
+		};
+
 		port@2 {
 			csiphy2_ep: endpoint {
 				clock-lanes = <7>;
@@ -640,6 +671,7 @@
 				remote-endpoint = <&cam_main_ep>;
 			};
 		};
+
 	};
 };
 
@@ -687,8 +719,79 @@
 	};
 };
 
+&cci0_i2c1 {
+	/*
+	 * Front camera on CSIPHY1. The rear macro camera (S5K5E9 with a
+	 * GT9772 focus motor, CSIPHY3) answers at the same address on this
+	 * bus; stock powers only one of them at a time, so it isn't described.
+	 */
+	camera@10 {
+		compatible = "ovti,ov16a1q";
+		reg = <0x10>;
+
+		clocks = <&camcc CAM_CC_MCLK1_CLK>;
+		assigned-clocks = <&camcc CAM_CC_MCLK1_CLK>;
+		assigned-clock-rates = <24000000>;
+
+		vddio-supply = <&cam_iovdd>;
+		vdda-supply = <&cam_main_avdd>;
+		vddd-supply = <&cam_front_dvdd>;
+
+		reset-gpios = <&pm8150l_gpios 1 GPIO_ACTIVE_LOW>;
+		pinctrl-0 = <&cam_mclk1_default>, <&cam_front_reset_n>;
+		pinctrl-names = "default";
+
+		orientation = <0>;
+		rotation = <90>;
+
+		port {
+			cam_front_ep: endpoint {
+				data-lanes = <1 2 3 4>;
+				link-frequencies = /bits/ 64 <696000000>;
+				remote-endpoint = <&csiphy1_ep>;
+			};
+		};
+	};
+};
+
 &cci1 {
 	status = "okay";
+};
+
+&cci1_i2c0 {
+	/*
+	 * Rear ultrawide camera on CSIPHY0 through the MIPI switch. The front
+	 * ultrawide behind the other side of the switch answers at the same
+	 * address on this bus, so only one of them can be described.
+	 */
+	camera@2d {
+		compatible = "samsung,s5k4h7";
+		reg = <0x2d>;
+
+		clocks = <&camcc CAM_CC_MCLK4_CLK>;
+		assigned-clocks = <&camcc CAM_CC_MCLK4_CLK>;
+		assigned-clock-rates = <24000000>;
+
+		vddio-supply = <&cam_iovdd>;
+		vdda-supply = <&cam_wide_avdd>;
+		vddd-supply = <&cam_wide_dvdd>;
+
+		reset-gpios = <&pm8150l_gpios 8 GPIO_ACTIVE_LOW>;
+		pinctrl-0 = <&cam_mclk4_default>, <&cam_wide_reset_n>,
+			    <&cam_mipi_sw_rear>;
+		pinctrl-names = "default";
+
+		orientation = <1>;
+		rotation = <270>;
+
+		port {
+			cam_wide_ep: endpoint {
+				data-lanes = <1 2 3 4>;
+				link-frequencies = /bits/ 64 <336000000>;
+				remote-endpoint = <&csiphy0_ep>;
+			};
+		};
+	};
 };
 
 &pm8150l_flash {
@@ -762,6 +865,49 @@
 		power-source = <0>;
 		bias-pull-up;
 		input-enable;
+	};
+
+	/* MIPI switch on CSIPHY0: enabled (low) and set to the rear ultrawide */
+	cam_mipi_sw_rear: cam-mipi-sw-rear-state {
+		en-pins {
+			pins = "gpio4";
+			function = PMIC_GPIO_FUNC_NORMAL;
+			power-source = <0>;
+			bias-disable;
+			output-low;
+		};
+
+		sel-pins {
+			pins = "gpio11";
+			function = PMIC_GPIO_FUNC_NORMAL;
+			power-source = <0>;
+			bias-disable;
+			output-high;
+		};
+	};
+
+	cam_front_dvdd_en: cam-front-dvdd-en-state {
+		pins = "gpio10";
+		function = PMIC_GPIO_FUNC_NORMAL;
+		power-source = <0>;
+		bias-disable;
+		output-low;
+	};
+
+	cam_wide_reset_n: cam-wide-reset-n-state {
+		pins = "gpio8";
+		function = PMIC_GPIO_FUNC_NORMAL;
+		power-source = <0>;
+		bias-disable;
+		output-low;
+	};
+
+	cam_front_reset_n: cam-front-reset-n-state {
+		pins = "gpio1";
+		function = PMIC_GPIO_FUNC_NORMAL;
+		power-source = <0>;
+		bias-disable;
+		output-low;
 	};
 
 	cam_main_reset_n: cam-main-reset-n-state {
@@ -1097,8 +1243,20 @@
 				regulator-max-microvolt = <1050000>;
 			};
 
+			cam_wide_dvdd: ldo2 {
+				regulator-name = "cam_wide_macro_dvdd";
+				regulator-min-microvolt = <1200000>;
+				regulator-max-microvolt = <1200000>;
+			};
+
 			cam_main_avdd: ldo3 {
 				regulator-name = "cam_main_front_avdd";
+				regulator-min-microvolt = <2800000>;
+				regulator-max-microvolt = <2800000>;
+			};
+
+			cam_wide_avdd: ldo4 {
+				regulator-name = "cam_wide_depth_macro_avdd";
 				regulator-min-microvolt = <2800000>;
 				regulator-max-microvolt = <2800000>;
 			};
@@ -1163,6 +1321,20 @@
 	 * from Linux hangs the bus.
 	 */
 	gpio-reserved-ranges = <59 4>;
+
+	cam_mclk1_default: cam-mclk1-default-state {
+		pins = "gpio14";
+		function = "cam_mclk";
+		drive-strength = <6>;
+		bias-disable;
+	};
+
+	cam_mclk4_default: cam-mclk4-default-state {
+		pins = "gpio25";
+		function = "cam_mclk";
+		drive-strength = <6>;
+		bias-disable;
+	};
 
 	cam_mclk2_default: cam-mclk2-default-state {
 		pins = "gpio15";
