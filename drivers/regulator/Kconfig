@@ -1877,6 +1877,14 @@ config REGULATOR_VQMMC_IPQ4019
 	  This driver provides support for the VQMMC LDO I/0
 	  voltage regulator of the IPQ4019 SD/EMMC controller.
 
+config REGULATOR_WL2864C
+	tristate "Willsemi WL2864C camera PMIC regulators"
+	depends on I2C && OF
+	select REGMAP_I2C
+	help
+	  Say Y here to support the seven LDOs of the Willsemi WL2864C, a
+	  camera power management IC controlled over I2C.
+
 config REGULATOR_WM831X
 	tristate "Wolfson Microelectronics WM831x PMIC regulators"
 	depends on MFD_WM831X
