@@ -1,0 +1,139 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/media/qcom,sm7250-iris.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Qualcomm SM7250 Iris video encoder and decoder
+
+maintainers:
+  - Andrew Hexen <SyberHexen@gmail.com>
+
+description:
+  The Iris 1.x video processing unit on the Qualcomm SM7250 SoC is a video
+  encode and decode accelerator with two VPP pipes. Its third core (MVS1) is
+  the computer vision processor (CVP), which the firmware expects to be
+  powered together with the codec.
+
+properties:
+  compatible:
+    const: qcom,sm7250-iris
+
+  clocks:
+    maxItems: 7
+
+  clock-names:
+    items:
+      - const: core
+      - const: bus
+      - const: iface
+      - const: vcodec_core
+      - const: vcodec_bus
+      - const: cvp_core
+      - const: cvp_bus
+
+  interconnects:
+    maxItems: 2
+
+  interconnect-names:
+    items:
+      - const: cpu-cfg
+      - const: video-mem
+
+  iommus:
+    maxItems: 2
+
+  operating-points-v2: true
+  opp-table:
+    type: object
+
+  power-domains:
+    maxItems: 4
+
+  power-domain-names:
+    items:
+      - const: venus
+      - const: vcodec0
+      - const: cvp
+      - const: cx
+
+required:
+  - compatible
+  - interconnects
+  - interconnect-names
+  - iommus
+  - power-domain-names
+
+allOf:
+  - $ref: qcom,venus-common.yaml#
+
+unevaluatedProperties: false
+
+examples:
+  - |
+    #include <dt-bindings/clock/qcom,sm7250-videocc.h>
+    #include <dt-bindings/interconnect/qcom,sm7250-rpmh.h>
+    #include <dt-bindings/interrupt-controller/arm-gic.h>
+    #include <dt-bindings/power/qcom,rpmhpd.h>
+
+    video-codec@aa00000 {
+        compatible = "qcom,sm7250-iris";
+        reg = <0x0aa00000 0x100000>;
+        interrupts = <GIC_SPI 174 IRQ_TYPE_LEVEL_HIGH>;
+
+        clocks = <&videocc VIDEO_CC_MVSC_CORE_CLK>,
+                 <&videocc VIDEO_CC_MVSC_CTL_AXI_CLK>,
+                 <&videocc VIDEO_CC_VENUS_AHB_CLK>,
+                 <&videocc VIDEO_CC_MVS0_CORE_CLK>,
+                 <&videocc VIDEO_CC_MVS0_AXI_CLK>,
+                 <&videocc VIDEO_CC_MVS1_CORE_CLK>,
+                 <&videocc VIDEO_CC_MVS1_AXI_CLK>;
+        clock-names = "core",
+                      "bus",
+                      "iface",
+                      "vcodec_core",
+                      "vcodec_bus",
+                      "cvp_core",
+                      "cvp_bus";
+
+        power-domains = <&videocc MVSC_GDSC>,
+                        <&videocc MVS0_GDSC>,
+                        <&videocc MVS1_GDSC>,
+                        <&rpmhpd RPMHPD_CX>;
+        power-domain-names = "venus",
+                             "vcodec0",
+                             "cvp",
+                             "cx";
+
+        interconnects = <&gem_noc MASTER_AMPSS_M0 0 &config_noc SLAVE_VENUS_CFG 0>,
+                        <&mmss_noc MASTER_VIDEO_P0 0 &mc_virt SLAVE_EBI_CH0 0>;
+        interconnect-names = "cpu-cfg",
+                             "video-mem";
+
+        iommus = <&apps_smmu 0x1380 0x60>,
+                 <&apps_smmu 0x1360 0x0>;
+
+        memory-region = <&video_mem>;
+        firmware-name = "qcom/sm7250/motorola/nairo/venus.mdt";
+
+        operating-points-v2 = <&iris_opp_table>;
+
+        iris_opp_table: opp-table {
+            compatible = "operating-points-v2";
+
+            opp-240000000 {
+                opp-hz = /bits/ 64 <240000000>;
+                required-opps = <&rpmhpd_opp_low_svs>;
+            };
+
+            opp-338000000 {
+                opp-hz = /bits/ 64 <338000000>;
+                required-opps = <&rpmhpd_opp_svs>;
+            };
+
+            opp-365000000 {
+                opp-hz = /bits/ 64 <365000000>;
+                required-opps = <&rpmhpd_opp_svs_l1>;
+            };
+        };
+    };
