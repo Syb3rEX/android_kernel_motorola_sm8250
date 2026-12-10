@@ -435,6 +435,10 @@ static const struct of_device_id iris_dt_match[] = {
 		.data = &sc7280_data,
 	},
 	{
+		.compatible = "qcom,sm7250-iris",
+		.data = &sm7250_data,
+	},
+	{
 		.compatible = "qcom,sm8250-venus",
 		.data = &sm8250_data,
 	},
