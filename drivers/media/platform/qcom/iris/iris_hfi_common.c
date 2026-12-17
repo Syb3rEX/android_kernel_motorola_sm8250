@@ -105,6 +105,11 @@ irqreturn_t iris_hfi_isr_handler(int irq, void *data)
 		return IRQ_NONE;
 
 	mutex_lock(&core->lock);
+	if (!core->hw_powered) {
+		/* Powered off meanwhile: nothing to acknowledge or read */
+		mutex_unlock(&core->lock);
+		goto out;
+	}
 	pm_runtime_mark_last_busy(core->dev);
 	iris_vpu_clear_interrupt(core);
 	mutex_unlock(&core->lock);
@@ -112,6 +117,7 @@ irqreturn_t iris_hfi_isr_handler(int irq, void *data)
 	if (core->hfi_sys_ops)
 		core->hfi_sys_ops->sys_hfi_response_handler(core);
 
+out:
 	if (!iris_vpu_watchdog(core, core->intr_status))
 		enable_irq(irq);
 
