@@ -808,6 +808,14 @@ static int iris_hfi_gen1_set_resolution(struct iris_inst *inst, u32 plane)
 
 	fs.width = inst->fmt_dst->fmt.pix_mp.width;
 	fs.height = inst->fmt_dst->fmt.pix_mp.height;
+	/*
+	 * Gen1 encoders take the coded size from the output frame size and
+	 * write the crop into the bitstream, so pass the visible size.
+	 */
+	if (inst->domain == ENCODER && inst->crop.width && inst->crop.height) {
+		fs.width = inst->crop.width;
+		fs.height = inst->crop.height;
+	}
 
 	return hfi_gen1_set_property(inst, ptype, &fs, sizeof(fs));
 }
